@@ -1,3 +1,4 @@
+import Receipt from './pages/Receipt';
 
 import './index.css';
 import React from 'react';
@@ -14,7 +15,7 @@ const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
     <HashRouter>
-      <App />
+      {new URLSearchParams(location.search).has('order_nsu') ? <Receipt /> : <App />}
     </HashRouter>
   </React.StrictMode>
 );

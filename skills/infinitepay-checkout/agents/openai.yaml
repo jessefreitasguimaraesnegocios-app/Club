@@ -1,0 +1,4 @@
+interface:
+  display_name: "InfinitePay Checkout"
+  short_description: "Integre Pix e crédito com confirmação de pagamento no servidor"
+  default_prompt: "Use $infinitepay-checkout para integrar o checkout da InfinitePay neste site."

@@ -38,6 +38,20 @@ export const useApp = () => {
 
 const App: React.FC = () => {
   const [clubs, setClubs] = useState<Club[]>(INITIAL_CLUBS);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function refreshPrices() {
+      try {
+        const response = await fetch('/api/infinitepay/prices', {signal:controller.signal});
+        if (!response.ok) return;
+        const prices = await response.json();
+        setClubs(current => current.map(c => prices[c.id] ? {...c,prices:prices[c.id]} : c));
+      } catch { /* O servidor também confere o total antes de cobrar. */ }
+    }
+    refreshPrices();
+    window.addEventListener('focus', refreshPrices);
+    return () => {controller.abort(); window.removeEventListener('focus',refreshPrices);};
+  }, []);
   const [bookings, setBookings] = useState<Booking[]>(INITIAL_BOOKINGS);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 

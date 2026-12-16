@@ -22,15 +22,12 @@ import {
 const BookingPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { clubs, addBooking } = useApp();
+  const { clubs } = useApp();
   const club = clubs.find(c => c.id === id);
 
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     date: '',
-    name: '',
-    email: '',
-    vehicleInfo: '',
   });
 
   const [quantities, setQuantities] = useState({
@@ -62,24 +59,38 @@ const BookingPage: React.FC = () => {
   const handleQuantity = (key: keyof typeof quantities, delta: number) => {
     setQuantities(prev => ({
       ...prev,
-      [key]: Math.max(0, prev[key] + delta)
+      [key]: Math.min(99, Math.max(0, prev[key] + delta))
     }));
   };
 
-  const handleCompletePayment = () => {
-    const newBooking = {
-      id: Math.random().toString(36).substr(2, 9),
-      clubId: club.id,
-      clubName: club.name,
-      userName: formData.name,
-      userEmail: formData.email,
-      date: formData.date,
-      timeSlot: 'Day Use',
-      status: 'paid' as const,
-      totalPrice: totalPrice
-    };
-    addBooking(newBooking);
-    setStep(5);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const attempt = React.useRef({ key: '', id: '' });
+
+  const handleCompletePayment = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const payload = { ...formData, quantities, clubId: club.id, amount: Math.round(totalPrice * 100) };
+      const key = JSON.stringify(payload);
+      if (attempt.current.key !== key) attempt.current = { key, id: crypto.randomUUID() };
+      const response = await fetch('/api/infinitepay/checkout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, attempt: attempt.current.id })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.url) {
+        setError(result.error || 'Pagamento indisponível.');
+        if (response.status === 502) attempt.current.key = '';
+        return;
+      }
+      window.location.assign(result.url);
+    } catch {
+      setError('Falha de conexão. Confira sua internet e tente novamente.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   // Calendar Logic
@@ -146,8 +157,6 @@ const BookingPage: React.FC = () => {
               <span className="text-xs sm:text-sm font-medium">Data</span>
               <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${step === 2 ? 'bg-white text-teal-500' : 'bg-teal-300 text-white'}`}>2</div>
               <span className="text-xs sm:text-sm font-medium">Ingressos</span>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${step >= 3 ? 'bg-white text-teal-500' : 'bg-teal-300 text-white'}`}>3</div>
-              <span className="text-xs sm:text-sm font-medium">Suas Informações</span>
             </div>
           </div>
 
@@ -180,8 +189,9 @@ const BookingPage: React.FC = () => {
                     <button
                       key={idx}
                       disabled={isDatePast}
+                      aria-pressed={isDateSelected}
                       onClick={() => handleDateSelect(date)}
-                      className={`h-12 sm:h-14 rounded-md flex items-center justify-center text-sm font-bold transition-all ${isDatePast ? 'bg-slate-50 text-slate-300' : isDateSelected ? 'bg-teal-500 text-white shadow-lg' : 'bg-teal-500/80 text-white hover:bg-teal-500'} ${isDateToday && !isDateSelected ? 'border-2 border-blue-400' : ''}`}
+                      className={`h-12 sm:h-14 rounded-md flex items-center justify-center text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${isDatePast ? 'bg-slate-50 text-slate-300' : isDateSelected ? 'bg-teal-700 text-white border-4 border-orange-500' : 'bg-teal-500/80 text-white hover:bg-teal-600 hover:ring-2 hover:ring-orange-500'} ${isDateToday && !isDateSelected ? 'border-2 border-blue-400' : ''}`}
                     >
                       {date.getDate()}
                     </button>
@@ -209,7 +219,7 @@ const BookingPage: React.FC = () => {
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
                     <h4 className="font-bold text-slate-800">Ingresso Adulto</h4>
-                    <p className="text-sm text-teal-600 font-bold">R$ {prices.adult.toFixed(2)}</p>
+                    <p className="text-sm text-teal-600 font-bold">R$ {prices.adult.toFixed(2).replace('.', ',')}</p>
                     <p className="text-xs text-slate-400 mt-1">Day Use adulto sem churrasqueira</p>
                   </div>
                   <div className="flex items-center space-x-4 bg-slate-50 p-2 rounded-xl">
@@ -232,188 +242,33 @@ const BookingPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Infantil 7-12 */}
-                <div className="flex items-start justify-between opacity-60">
-                  <div className="flex-1">
-                    <h4 className="font-bold text-slate-800">Ingresso - Infantil (7 a 12 anos)</h4>
-                    <p className="text-sm text-slate-400 line-through">R$ {prices.childLarge.toFixed(2)}</p>
-                  </div>
-                  <div className="bg-red-50 text-red-600 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">Esgotado</div>
-                </div>
-
-                {/* Infantil 0-6 */}
-                <div className="flex items-start justify-between opacity-60">
-                  <div className="flex-1">
-                    <h4 className="font-bold text-slate-800">Ingresso - Infantil (0 a 6 anos)</h4>
-                    <p className="text-sm text-slate-400 line-through">R$ {prices.childSmall.toFixed(2)}</p>
-                  </div>
-                  <div className="bg-red-50 text-red-600 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">Esgotado</div>
-                </div>
-
-                {/* Carro */}
-                <div className="flex items-start justify-between opacity-60">
-                  <div className="flex-1">
-                    <h4 className="font-bold text-slate-800">Estacionamento carro</h4>
-                    <p className="text-sm text-slate-400 line-through">R$ {prices.car.toFixed(2)}</p>
-                  </div>
-                  <div className="bg-red-50 text-red-600 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">Esgotado</div>
-                </div>
+                <p className="text-sm text-slate-500">Ingressos infantis e vagas para carros esgotados.</p>
               </div>
 
-              {(quantities.car > 0 || quantities.moto > 0) && (
-                <div className="mt-8 p-4 bg-blue-50 text-blue-700 rounded-xl text-xs font-medium border border-blue-100">
-                  <Info className="w-4 h-4 inline mr-2" />
-                  Informações do veículo serão solicitadas na próxima etapa.
-                </div>
-              )}
-
-              <div className="mt-12 pt-6 border-t">
+              <div className="mt-6 pt-6 border-t">
                 <div className="flex justify-between items-center mb-6">
                   <span className="text-slate-500 font-medium">Total:</span>
-                  <span className="text-3xl font-bold text-teal-600">R$ {totalPrice.toFixed(2)}</span>
+                  <span className="text-3xl font-bold text-teal-600">{totalPrice.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</span>
                 </div>
+                <p className="mb-4 text-sm text-slate-600">Na InfinitePay, confirme o contato e escolha Pix para ver o QR Code ou pague com cartão.</p>
+                {totalPrice > 0 && Math.round(totalPrice * 100) < 100 ?
+                  <p role="status" className="mb-4 font-medium text-orange-800">O pagamento mínimo da InfinitePay é R$ 1,00, inclusive no Pix.</p>
+                  : error && <p role="alert" className="mb-4 text-red-700">{error}</p>}
                 <div className="flex gap-4">
-                  <button onClick={handleBack} className="flex-1 border border-slate-200 py-4 rounded-xl font-bold uppercase text-slate-400 hover:bg-slate-50">Voltar</button>
-                  <button disabled={totalPrice === 0} onClick={handleNext} className="flex-[2] bg-orange-500 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-orange-600 shadow-lg disabled:opacity-50">
-                    Continuar
+                  <button disabled={busy} onClick={handleBack} className="flex-1 border border-slate-200 py-4 rounded-xl font-bold uppercase text-slate-400 hover:bg-slate-50">Voltar</button>
+                  <button disabled={busy || !quantities.adult || Math.round(totalPrice * 100) < 100} onClick={handleCompletePayment} className="flex-[2] bg-orange-500 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-orange-600 shadow-lg disabled:opacity-50">
+                    {busy ? 'Abrindo…' : 'Pagar agora'}
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {step === 3 && (
-            <div className="p-8">
-              <h3 className="text-xl font-bold text-slate-800 mb-6">Suas Informações</h3>
-              
-              {/* Summary of selection */}
-              <div className="bg-slate-50 p-6 rounded-2xl mb-10 border border-slate-100">
-                <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-4">Itens Selecionados</h4>
-                <div className="space-y-3">
-                  {quantities.adult > 0 && (
-                    <div className="flex justify-between text-sm">
-                      <span className="text-slate-600 font-medium">{quantities.adult}x Ingresso Adulto</span>
-                      <span className="font-bold text-slate-800">R$ {(quantities.adult * prices.adult).toFixed(2)}</span>
-                    </div>
-                  )}
-                  {quantities.moto > 0 && (
-                    <div className="flex justify-between text-sm">
-                      <span className="text-slate-600 font-medium">{quantities.moto}x Estacionamento Moto</span>
-                      <span className="font-bold text-slate-800">R$ {(quantities.moto * prices.moto).toFixed(2)}</span>
-                    </div>
-                  )}
-                  {quantities.childLarge > 0 && (
-                    <div className="flex justify-between text-sm">
-                      <span className="text-slate-600 font-medium">{quantities.childLarge}x Ingresso Infantil (7-12)</span>
-                      <span className="font-bold text-slate-800">R$ {(quantities.childLarge * prices.childLarge).toFixed(2)}</span>
-                    </div>
-                  )}
-                  <div className="border-t pt-3 flex justify-between items-center">
-                    <span className="font-bold text-slate-900">Total</span>
-                    <span className="text-xl font-bold text-teal-600">R$ {totalPrice.toFixed(2)}</span>
-                  </div>
-                </div>
-              </div>
 
-              <div className="space-y-6">
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-2 uppercase tracking-wide">Nome Completo</label>
-                  <input 
-                    type="text" 
-                    className="w-full p-4 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none"
-                    value={formData.name}
-                    onChange={e => setFormData({...formData, name: e.target.value})}
-                    placeholder="Ex: João da Silva"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-2 uppercase tracking-wide">E-mail para Confirmação</label>
-                  <input 
-                    type="email" 
-                    className="w-full p-4 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none"
-                    value={formData.email}
-                    onChange={e => setFormData({...formData, email: e.target.value})}
-                    placeholder="joao@exemplo.com"
-                  />
-                </div>
-                
-                {(quantities.moto > 0 || quantities.car > 0) && (
-                  <div>
-                    <label className="block text-sm font-bold text-slate-700 mb-2 uppercase tracking-wide leading-tight">
-                      Informações do veículo (nome - placa - cpf/telefone responsável)
-                    </label>
-                    <textarea 
-                      className="w-full p-4 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none h-24 resize-none"
-                      value={formData.vehicleInfo}
-                      onChange={e => setFormData({...formData, vehicleInfo: e.target.value})}
-                      placeholder="Ex: Honda PCX - ABC1234 - João Silva 11999999999"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-12 flex gap-4">
-                <button onClick={handleBack} className="flex-1 border border-slate-200 py-4 rounded-xl font-bold uppercase text-slate-400 hover:bg-slate-50">Voltar</button>
-                <button 
-                  disabled={!formData.name || !formData.email || ((quantities.car > 0 || quantities.moto > 0) && !formData.vehicleInfo)} 
-                  onClick={handleNext} 
-                  className="flex-[2] bg-orange-500 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-orange-600 shadow-lg disabled:opacity-50"
-                >
-                  Confirmar Dados
-                </button>
-              </div>
-            </div>
-          )}
-
-          {step === 4 && (
-            <div className="p-8 text-center">
-              <h3 className="text-xl font-bold text-slate-800 mb-8">Pagamento Seguro via Mercado Pago</h3>
-              
-              <div className="bg-blue-50 p-8 rounded-[2rem] border-2 border-blue-100 mb-10">
-                <img src="https://logodownload.org/wp-content/uploads/2019/06/mercado-pago-logo.png" alt="Mercado Pago" className="h-10 mx-auto mb-6" />
-                <p className="text-slate-600 text-sm mb-6">Sua reserva de <strong>R$ {totalPrice.toFixed(2)}</strong> está pronta. Clique abaixo para ser redirecionado ao ambiente seguro de pagamento.</p>
-                <div className="text-[10px] text-slate-400 font-bold uppercase tracking-widest flex items-center justify-center">
-                  <ShieldCheck className="w-4 h-4 mr-2 text-green-500" /> Transação Criptografada
-                </div>
-              </div>
-
-              <div className="flex gap-4">
-                <button onClick={handleBack} className="flex-1 border border-slate-200 py-4 rounded-xl font-bold uppercase text-slate-400 hover:bg-slate-50">Voltar</button>
-                <button 
-                  onClick={handleCompletePayment}
-                  className="flex-[2] bg-blue-600 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-blue-700 shadow-lg"
-                >
-                  Pagar Agora
-                </button>
-              </div>
-            </div>
-          )}
-
-          {step === 5 && (
-            <div className="p-12 text-center">
-              <div className="w-20 h-20 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-6">
-                <CheckCircle className="w-12 h-12" />
-              </div>
-              <h3 className="text-3xl font-bold text-slate-900 mb-4">Reserva Confirmada!</h3>
-              <p className="text-slate-500 mb-8 leading-relaxed">
-                Parabéns! Sua vaga no <strong>{club.name}</strong> está garantida para o dia <strong>{formData.date.split('-').reverse().join('/')}</strong>.
-                <br /><br />
-                Enviamos os detalhes da reserva para o seu e-mail: <strong>{formData.email}</strong>.
-              </p>
-              <button onClick={() => navigate('/')} className="w-full bg-teal-600 text-white py-4 rounded-xl font-bold uppercase hover:bg-teal-700 shadow-lg transition-colors">
-                Voltar ao Início
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </div>
   );
 };
-
-// Simple internal icon component for the payment step
-const ShieldCheck = ({ className }: { className?: string }) => (
-  <svg className={className} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
-);
 
 export default BookingPage;

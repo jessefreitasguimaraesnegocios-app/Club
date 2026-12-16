@@ -70,7 +70,7 @@ const ClubDetail: React.FC = () => {
             <div className="sticky top-24 border border-slate-200 rounded-2xl p-8 shadow-sm bg-white">
               <div className="flex justify-between items-center mb-6">
                 <span className="text-slate-500 font-medium">Day Use / Entrada</span>
-                <span className="text-3xl font-bold text-teal-600">R$ {club.pricing.toFixed(2)}</span>
+                <span className="text-3xl font-bold text-teal-600">R$ {club.prices.adult.toFixed(2).replace('.', ',')}</span>
               </div>
 
               <div className="space-y-4 mb-8">

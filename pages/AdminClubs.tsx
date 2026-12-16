@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../App';
 import { Plus, Edit2, Trash2, Globe, Settings, DollarSign, Camera, MapPin, Phone, Clock } from 'lucide-react';
 import { Club, ClubPrices } from '../types';
+import ClubReceiver from '../components/ClubReceiver';
 
 const AdminClubs: React.FC = () => {
   const { clubs, setClubs, currentUser } = useApp();
@@ -28,8 +29,6 @@ const AdminClubs: React.FC = () => {
     contact: '',
     hours: '',
     prices: initialPrices,
-    splitPercentage: 80,
-    mercadoPagoEmail: '',
     imageUrl: '',
     amenities: []
   });
@@ -38,7 +37,31 @@ const AdminClubs: React.FC = () => {
     ? clubs 
     : clubs.filter(c => c.id === managedClubId);
 
-  const handleSave = () => {
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const priceToken = React.useRef<HTMLInputElement>(null);
+  useEffect(() => setSaveError(''), [showModal]);
+  const changed = editingClub && JSON.stringify(editingClub.prices) !== JSON.stringify(formData.prices);
+  const handleSave = async () => {
+    if (saving) return;
+    if (editingClub && changed) {
+      setSaving(true);
+      try {
+        const response = await fetch('/api/infinitepay/prices', {
+          method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+priceToken.current?.value},
+          body:JSON.stringify({clubId:editingClub.id,prices:formData.prices})
+        });
+        if (!response.ok) {
+          setSaveError(response.status === 403 ? 'Confira a chave de reservas do clube.' :
+            'Confira os valores e o cadastro do clube no servidor. Use até duas casas decimais.');
+          return;
+        }
+        await response.json();
+      } catch {
+        setSaveError('Falha ao salvar os preços. Verifique sua conexão.');
+        return;
+      } finally { setSaving(false); }
+    }
     if (editingClub) {
       setClubs(prev => prev.map(c => c.id === editingClub.id ? { ...editingClub, ...formData } as Club : c));
     } else if (isPlatformAdmin) {
@@ -126,7 +149,7 @@ const AdminClubs: React.FC = () => {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
                 <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Adulto</span>
-                  <span className="text-xl font-bold text-slate-800">R$ {club.prices.adult.toFixed(2)}</span>
+                  <span className="text-xl font-bold text-slate-800">R$ {club.prices.adult.toFixed(2).replace('.', ',')}</span>
                 </div>
                 <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Criança (7-12)</span>
@@ -145,7 +168,7 @@ const AdminClubs: React.FC = () => {
               <div className="flex flex-wrap gap-4 text-sm text-slate-500">
                 <span className="flex items-center"><Phone className="w-4 h-4 mr-2 text-teal-500" /> {club.contact}</span>
                 <span className="flex items-center"><Clock className="w-4 h-4 mr-2 text-teal-500" /> {club.hours}</span>
-                <span className="flex items-center"><Settings className="w-4 h-4 mr-2 text-teal-500" /> Split: {club.splitPercentage}%</span>
+                <span className="flex items-center"><Settings className="w-4 h-4 mr-2 text-teal-500" /> InfinitePay • Clube {club.id}</span>
               </div>
             </div>
           </div>
@@ -210,87 +233,28 @@ const AdminClubs: React.FC = () => {
                     <span className="w-2 h-2 bg-teal-600 rounded-full mr-3"></span> Tabela de Preços (Day Use)
                   </h3>
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Adulto (R$)</label>
-                      <input 
-                        type="number"
-                        step="0.01"
-                        className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-800"
-                        value={formData.prices?.adult}
-                        onChange={e => setFormData({...formData, prices: {...formData.prices!, adult: Number(e.target.value)}})}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Criança 7-12 (R$)</label>
-                      <input 
-                        type="number"
-                        step="0.01"
-                        className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-800"
-                        value={formData.prices?.childLarge}
-                        onChange={e => setFormData({...formData, prices: {...formData.prices!, childLarge: Number(e.target.value)}})}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Criança 0-6 (R$)</label>
-                      <input 
-                        type="number"
-                        step="0.01"
-                        className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-800"
-                        value={formData.prices?.childSmall}
-                        onChange={e => setFormData({...formData, prices: {...formData.prices!, childSmall: Number(e.target.value)}})}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Estac. Carro (R$)</label>
-                      <input 
-                        type="number"
-                        step="0.01"
-                        className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-800"
-                        value={formData.prices?.car}
-                        onChange={e => setFormData({...formData, prices: {...formData.prices!, car: Number(e.target.value)}})}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Estac. Moto (R$)</label>
-                      <input 
-                        type="number"
-                        step="0.01"
-                        className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-800"
-                        value={formData.prices?.moto}
-                        onChange={e => setFormData({...formData, prices: {...formData.prices!, moto: Number(e.target.value)}})}
-                      />
-                    </div>
+                    {([['adult','Adulto'],['childLarge','Criança 7-12'],['childSmall','Criança 0-6'],['car','Carro'],['moto','Moto']] as const).map(([field,label])=>(
+                      <label key={field} className="text-xs font-bold text-slate-600 uppercase">
+                        {label} (R$)
+                        <input inputMode="decimal" disabled={saving}
+                          className="mt-2 w-full p-4 bg-slate-50 border rounded-2xl text-base font-bold text-slate-800"
+                          defaultValue={formData.prices?.[field].toFixed(2).replace('.',',')}
+                          onChange={e=>{
+                            const value=e.target.value.trim().replace(',','.');
+                            setFormData(prev=>({...prev,prices:{...prev.prices!,[field]:value ? Number(value) : NaN}}));
+                            setSaveError('');
+                          }}/>
+                      </label>
+                    ))}
                   </div>
+                  {changed && <label className="block mt-4 font-medium">Chave de reservas para salvar preços
+                    <input ref={priceToken} type="password" autoComplete="off" className="block w-full p-3 border rounded-xl"/>
+                  </label>}
                 </div>
 
-                {/* Financial Section */}
-                <div>
-                  <h3 className="text-lg font-bold text-teal-600 mb-6 flex items-center">
-                    <span className="w-2 h-2 bg-teal-600 rounded-full mr-3"></span> Configuração Financeira
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">E-mail Mercado Pago</label>
-                      <input 
-                        className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-teal-500 outline-none"
-                        value={formData.mercadoPagoEmail}
-                        onChange={e => setFormData({...formData, mercadoPagoEmail: e.target.value})}
-                        placeholder="financeiro@seubanco.com"
-                      />
-                    </div>
-                    {isPlatformAdmin && (
-                      <div>
-                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Split para o Clube (%)</label>
-                        <input 
-                          type="number"
-                          className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl font-bold"
-                          value={formData.splitPercentage}
-                          onChange={e => setFormData({...formData, splitPercentage: Number(e.target.value)})}
-                        />
-                      </div>
-                    )}
-                  </div>
-                </div>
+                {editingClub ? <ClubReceiver clubId={editingClub.id} name={editingClub.name}/> :
+                  <p>Publique o clube no catálogo do servidor antes de configurar a InfiniteTag.</p>}
+                {saveError && <p role="alert" className="text-red-700">{saveError}</p>}
               </div>
 
               <div className="mt-12 flex gap-4">
@@ -301,7 +265,7 @@ const AdminClubs: React.FC = () => {
                   Cancelar
                 </button>
                 <button 
-                  onClick={handleSave} 
+                  disabled={saving} onClick={handleSave}
                   className="flex-[2] px-8 py-5 bg-teal-600 text-white rounded-3xl font-bold hover:bg-teal-700 shadow-xl shadow-teal-100 transition-all active:scale-95"
                 >
                   Salvar Todas as Alterações

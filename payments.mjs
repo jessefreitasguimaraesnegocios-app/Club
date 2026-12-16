@@ -1,0 +1,164 @@
+import express from 'express'
+import { DatabaseSync } from 'node:sqlite'
+import { timingSafeEqual, createHash, randomBytes } from 'node:crypto'
+
+import { prices } from './prices.mjs'
+
+const validText = x => typeof x === 'string' && x.trim() && x.length <= 200
+const digest = token => createHash('sha256').update(token).digest('hex')
+function ownsOrder(req,row) {
+  const prefix = 'receipt_' + row.id + '='
+  const cookie = req.headers.cookie?.split(/;\s*/).find(c=>c.startsWith(prefix))
+  return cookie && row.receipt_hash === digest(cookie.slice(prefix.length))
+}
+const nowBR = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Sao_Paulo'}).format(new Date())
+
+function quote({clubId, quantities, date}, catalog) {
+  if (!Object.hasOwn(prices, clubId) || typeof clubId !== 'string' ||
+      !validText(date) || !/^\d{4}-\d\d-\d\d$/.test(date) || date < nowBR() ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date ||
+      !quantities || !quantities.adult || quantities.car || quantities.childLarge || quantities.childSmall ||
+      Object.keys(quantities).length !== Object.keys(prices[clubId]).length) return 0
+  let cents = 0
+  for (const [item, value] of Object.entries(catalog(clubId))) {
+    const n = quantities[item]
+    if (!Number.isInteger(n) || n < 0 || n > 99) return 0
+    cents += n * Math.round(value * 100)
+  }
+  return cents
+}
+
+export function payments(env, request = fetch) {
+  const api = express.Router()
+  const site = URL.canParse(env.PUBLIC_URL) ? new URL(env.PUBLIC_URL) : null
+  const origin = site?.protocol === 'https:' && site.href === site.origin+'/' &&
+    !['localhost','127.0.0.1','[::1]'].includes(site.hostname) ? site.origin : null
+  const db = new DatabaseSync(env.BOOKINGS_DB || 'bookings.sqlite')
+  db.exec(`CREATE TABLE IF NOT EXISTS bookings (
+    id TEXT PRIMARY KEY, club TEXT NOT NULL, details TEXT NOT NULL, amount INTEGER NOT NULL,
+    expires INTEGER NOT NULL, url TEXT, txn TEXT UNIQUE, paid_at INTEGER
+  )`)
+  db.exec('CREATE TABLE IF NOT EXISTS receivers (club TEXT PRIMARY KEY, handle TEXT NOT NULL)')
+  if (!db.prepare('PRAGMA table_info(bookings)').all().some(c=>c.name==='handle'))
+    db.exec('ALTER TABLE bookings ADD COLUMN handle TEXT')
+  const receiver = club => db.prepare('SELECT handle FROM receivers WHERE club=?').get(club)?.handle
+  if (!db.prepare('PRAGMA table_info(bookings)').all().some(c=>c.name==='receipt_hash'))
+    db.exec('ALTER TABLE bookings ADD COLUMN receipt_hash TEXT')
+  const find = db.prepare('SELECT * FROM bookings WHERE id=?')
+  const key = club => env['INFINITEPAY_KEY_' + club]
+  async function provider(club, path, body) {
+    if (!body.handle && !key(club)) throw Error('Missing account')
+    const headers = {'Content-Type':'application/json'}
+    if (key(club)) headers['X-Api-Key'] = key(club)
+    const response = await request('https://api.checkout.infinitepay.io/' + path, {
+      method:'POST', signal:AbortSignal.timeout(10000), redirect:'error',
+      headers,
+      body:JSON.stringify(body)
+    })
+    if (!response.ok) throw Error('Gateway error')
+    return response.json()
+  }
+  api.use(express.json({limit:'16kb'}))
+  db.exec('CREATE TABLE IF NOT EXISTS club_prices (club TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  const catalog = club => {
+    const row = db.prepare('SELECT data FROM club_prices WHERE club=?').get(club)
+    return row ? JSON.parse(row.data) : prices[club]
+  }
+  api.get('/prices', (req,res) => {
+    res.set('Cache-Control','no-store').json(Object.fromEntries(Object.keys(prices).map(id=>[id,catalog(id)])))
+  })
+  api.use((req,res,next) => {
+    res.set('Cache-Control','no-store')
+    if (!req.body || !req.is('application/json')) return res.sendStatus(400)
+    next()
+  })
+  api.post(['/bookings','/receiver','/prices'], (req,res) => {
+    const club = req.body.clubId
+    if (typeof club !== 'string' || !Object.hasOwn(prices,club)) return res.sendStatus(400)
+    const secret = env[(req.path === '/receiver' ? 'RECEIVER_TOKEN_' : 'BOOKINGS_TOKEN_')+club]
+    const token = Buffer.from(req.get('Authorization') || '')
+    const expected = Buffer.from('Bearer '+secret)
+    if (!secret || secret.length < 32 || token.length !== expected.length ||
+        !timingSafeEqual(token,expected)) return res.sendStatus(403)
+    if (req.path === '/prices') {
+      const values = req.body.prices
+      const fields = Object.keys(prices[club])
+      if (!values || values.adult <= 0 || fields.some(k => !Number.isFinite(values[k]) ||
+          values[k] < 0 || values[k] > 1000000 || Math.round(values[k]*100)/100 !== values[k]))
+        return res.status(400).json({error:'Use um preço adulto positivo e valores com até duas casas decimais.'})
+      const data = Object.fromEntries(fields.map(k=>[k,values[k]]))
+      db.prepare('INSERT INTO club_prices VALUES(?,?) ON CONFLICT(club) DO UPDATE SET data=excluded.data').run(club,JSON.stringify(data))
+      return res.json(data)
+    }
+    if (req.path === '/receiver') {
+      if (req.body.handle !== undefined) {
+        const handle = typeof req.body.handle === 'string' ? req.body.handle.trim().replace(/^\$/, '') : ''
+        if (!/^[a-zA-Z0-9_-]{1,100}$/.test(handle)) return res.status(400).json({error:'Confira a InfiniteTag, sem espaços.'})
+        db.prepare('INSERT INTO receivers(club,handle) VALUES(?,?) ON CONFLICT(club) DO UPDATE SET handle=excluded.handle').run(club,handle)
+      }
+      return res.json({handle:receiver(club) || '', publicUrlReady:Boolean(origin)})
+    }
+    const rows = db.prepare('SELECT id,details,amount FROM bookings WHERE club=? AND txn IS NOT NULL ORDER BY paid_at DESC').all(club)
+    res.json(rows.map(({id,details,amount}) => ({id, details:JSON.parse(details),amount})))
+  })
+  api.post('/checkout', async (req,res) => {
+    const {body} = req
+    const {clubId, date, quantities, attempt} = body
+    const amount = quote(body, catalog)
+    if (!amount || amount !== body.amount || typeof attempt !== 'string' ||
+        !/^[a-f0-9-]{36}$/.test(attempt)) return res.status(400).json({error:'Confira os dados, os ingressos e os preços da reserva.'})
+    if (amount < 100) return res.status(400).json({error:'O pagamento mínimo da InfinitePay é R$ 1,00, inclusive no Pix.'})
+    const handle = receiver(clubId)
+    if (!handle)
+      return res.status(503).json({error:'Pagamento online ainda não habilitado para este clube.'})
+    if (!origin) return res.status(503).json({error:'O site ainda precisa de um endereço HTTPS para confirmar a reserva automaticamente.'})
+    const details = JSON.stringify({date, quantities})
+    const existing = find.get(attempt)
+    if (existing) {
+      if (ownsOrder(req,existing) && existing.club === clubId && existing.handle === handle && existing.details === details && existing.amount === amount &&
+          existing.url && !existing.txn && existing.expires > Date.now()) return res.json({url:existing.url})
+      return res.status(409).json({error:'Pedido em processamento ou encerrado. Confira sua reserva antes de tentar novamente.'})
+    }
+    const expires = key(clubId) ? Date.now()+600000 : Number.MAX_SAFE_INTEGER
+    const token = randomBytes(32).toString('hex')
+    db.prepare('INSERT INTO bookings(id,club,details,amount,expires,handle,receipt_hash) VALUES(?,?,?,?,?,?,?)')
+      .run(attempt,clubId,details,amount,expires,handle,digest(token))
+    res.cookie('receipt_'+attempt,token,{httpOnly:true,secure:true,sameSite:'lax',path:'/api/infinitepay',maxAge:86400000})
+    const link = await provider(clubId,'links',{
+      handle,
+      order_nsu:attempt, items:[{description:'Day Use • Clube '+clubId+' • '+date,quantity:1,price:amount}],
+      redirect_url:origin+'/', webhook_url:origin+'/api/infinitepay/webhook',
+      options:key(clubId) ? {require_delivery_address:false,payment_methods_enabled:["credit_card","pix"],single_payment:true,valid_until:new Date(expires).toISOString()} : undefined
+    })
+    const url = new URL(link.url)
+    if (url.protocol !== 'https:' || url.username || url.password ||
+        !/(^|\.)infinitepay\.(io|com\.br)$/.test(url.hostname)) throw Error('Invalid link')
+    db.prepare('UPDATE bookings SET url=? WHERE id=?').run(url.href,attempt)
+    res.json({url:url.href})
+  })
+  api.post(['/webhook','/status'], async (req,res) => {
+    const webhook = req.path === '/webhook'
+    const {order_nsu:id, transaction_nsu:txn, invoice_slug, slug = invoice_slug} = req.body
+    const row = validText(id) && find.get(id)
+    if (!row) return res.sendStatus(404)
+    if (!webhook && !ownsOrder(req,row)) return res.sendStatus(403)
+    if (!row.txn && validText(txn) && validText(slug)) {
+      const check = await provider(row.club,'payment_check',{handle:row.handle || undefined,order_nsu:id,transaction_nsu:txn,slug})
+      if (check.paid === true && check.success === true) {
+        if (check.amount !== row.amount || (check.order_nsu && check.order_nsu !== id) ||
+            (check.transaction_nsu && check.transaction_nsu !== txn) ||
+            (check.slug && check.slug !== slug) || (check.invoice_slug && check.invoice_slug !== slug) ||
+            (check.handle && check.handle !== row.handle)) return res.sendStatus(409)
+        db.prepare('UPDATE bookings SET txn=?, paid_at=? WHERE id=? AND txn IS NULL').run(txn,Date.now(),id)
+      }
+    }
+    const saved = find.get(id)
+    if (webhook && saved.txn) return res.json({success:true})
+    if (saved.txn) return res.json({status:'paid',id,clubId:saved.club,date:JSON.parse(saved.details).date,amount:saved.amount})
+    res.status(webhook ? 503 : 200).json({status:Date.now()>saved.expires?'expired':'pending'})
+  })
+  api.use((err,req,res,next) => {
+    res.status(err.status === 400 ? 400 : 502).json({error:'Não foi possível consultar a InfinitePay. Verifique o pagamento antes de tentar novamente.'})
+  })
+  return api
+}

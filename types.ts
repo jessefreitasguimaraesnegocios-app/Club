@@ -19,8 +19,6 @@ export interface Club {
   imageUrl: string;
   videoUrl?: string;
   amenities: string[];
-  splitPercentage: number;
-  mercadoPagoEmail: string;
   ownerEmail: string;
   ownerPassword: string;
 }

@@ -4,7 +4,35 @@ import { useApp } from '../App';
 import { Check, X, Mail, Phone, Calendar as CalendarIcon } from 'lucide-react';
 
 const AdminBookings: React.FC = () => {
-  const { bookings, updateBookingStatus } = useApp();
+  const { bookings, updateBookingStatus, clubs, currentUser } = useApp();
+  const available = clubs.filter(c => currentUser?.role === 'admin' || c.id === currentUser?.managedClubId);
+  const [club, selectClub] = React.useState(available[0]?.id);
+  const [rows, setRows] = React.useState<Array<{id:string, amount:number, details:{
+    date:string, quantities:{adult:number,car:number,moto:number}
+  }}>>([]);
+  const [notice, setNotice] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  async function loadPaid(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const token = new FormData(form).get('token');
+    form.reset();
+    setBusy(true);
+    setRows([]);
+    setNotice('');
+    try {
+      const result = await fetch('/api/infinitepay/bookings', {
+        method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+token},
+        body: JSON.stringify({clubId:club})
+      });
+      if (!result.ok) throw Error();
+      const data = await result.json();
+      setRows(data);
+      setNotice(data.length ? '' : 'Nenhum pagamento confirmado.');
+    } catch {
+      setNotice('Consulta indisponível. Confira a chave de acesso do clube.');
+    } finally { setBusy(false); }
+  }
 
   return (
     <div className="p-8 max-w-7xl mx-auto">
@@ -13,6 +41,24 @@ const AdminBookings: React.FC = () => {
         <p className="text-slate-500">Visualize e controle todas as reservas feitas através da plataforma.</p>
       </div>
 
+      <section className="mb-8 space-y-4 bg-white p-6 rounded-2xl">
+        <h2 className="font-bold text-xl">Pagamentos confirmados pela InfinitePay</h2>
+        <form onSubmit={loadPaid} className="flex flex-wrap gap-3">
+          <select aria-label="Clube" disabled={busy} value={club} onChange={e=>{selectClub(e.target.value);setRows([]);setNotice('')}}>
+            {available.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <input className="border rounded-lg p-2" type="password" name="token" required autoComplete="off" placeholder="Chave de reservas" aria-label="Chave de reservas"/>
+          <button disabled={busy} className="rounded-lg bg-teal-700 text-white px-4 py-2">{busy?'Consultando…':'Consultar'}</button>
+        </form>
+        <p className="text-sm">Use a chave de reservas do clube. Nunca informe a chave da InfinitePay aqui.</p>
+        <p role="status">{notice}</p>
+        {rows.map(({id,details:d,amount})=><article key={id} className="border-t pt-3 break-words">
+          <strong>{d.date.split('-').reverse().join('/')} • R$ {(amount/100).toFixed(2)}</strong>
+          <p>Adultos {d.quantities.adult} • Carros {d.quantities.car} • Motos {d.quantities.moto}</p>
+          <small>{id}</small>
+        </article>)}
+      </section>
+      <h2 className="mb-3 font-bold">Reservas de demonstração</h2>
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left">
