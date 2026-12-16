@@ -3,8 +3,24 @@ import assert from 'node:assert/strict'
 import express from 'express'
 import { payments } from './payments.mjs'
 import { randomUUID } from 'node:crypto'
+import { blobStore } from './blob-store.mjs'
 
-test('checkout, retorno, webhook e repetição', async t => {
+function memoryBlobs() {
+  const files = new Map()
+  return blobStore({
+    async get(path) { return files.has(path) ? {stream:files.get(path)} : null },
+    async put(path,data,options) {
+      assert.equal(options.access,'private')
+      if (files.has(path) && !options.allowOverwrite) throw Error('already exists')
+      files.set(path,data)
+    },
+    async list({prefix}) {
+      return {blobs:[...files.keys()].filter(p=>p.startsWith(prefix)).map(pathname=>({pathname}))}
+    }
+  })
+}
+
+for (const backend of ['sqlite','blob']) test(backend+' checkout, retorno, webhook e repetição', async t => {
   const env = {BOOKINGS_DB:':memory:', PUBLIC_URL:'https://example.org', INFINITEPAY_KEY_1:'test'}
   const calls = []
   let check = {paid:false}
@@ -13,7 +29,7 @@ test('checkout, retorno, webhook e repetição', async t => {
     assert.equal(options.headers['X-Api-Key'],JSON.parse(options.body).handle==='clube2' ? undefined : 'test')
     calls.push(JSON.parse(options.body))
     return Response.json(url.endsWith('/links') ? {url:link} : check)
-  })
+  }, backend==='blob' ? memoryBlobs() : undefined)
   const server = express().use(api).listen(0,'127.0.0.1')
   t.after(()=>server.close())
   await new Promise(resolve=>server.once('listening',resolve))

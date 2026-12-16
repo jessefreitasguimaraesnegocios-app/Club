@@ -79,6 +79,10 @@ const BookingPage: React.FC = () => {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...payload, attempt: attempt.current.id })
       });
+      if (!response.headers.get('content-type')?.includes('application/json')) {
+        setError('Serviço de pagamentos indisponível. Confira sua reserva antes de tentar novamente.');
+        return;
+      }
       const result = await response.json();
       if (!response.ok || !result.url) {
         setError(result.error || 'Pagamento indisponível.');

@@ -13,14 +13,14 @@ function ownsOrder(req,row) {
 }
 const nowBR = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Sao_Paulo'}).format(new Date())
 
-function quote({clubId, quantities, date}, catalog) {
+async function quote({clubId, quantities, date}, catalog) {
   if (!Object.hasOwn(prices, clubId) || typeof clubId !== 'string' ||
       !validText(date) || !/^\d{4}-\d\d-\d\d$/.test(date) || date < nowBR() ||
       !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date ||
       !quantities || !quantities.adult || quantities.car || quantities.childLarge || quantities.childSmall ||
       Object.keys(quantities).length !== Object.keys(prices[clubId]).length) return 0
   let cents = 0
-  for (const [item, value] of Object.entries(catalog(clubId))) {
+  for (const [item, value] of Object.entries(await catalog(clubId))) {
     const n = quantities[item]
     if (!Number.isInteger(n) || n < 0 || n > 99) return 0
     cents += n * Math.round(value * 100)
@@ -28,11 +28,7 @@ function quote({clubId, quantities, date}, catalog) {
   return cents
 }
 
-export function payments(env, request = fetch) {
-  const api = express.Router()
-  const site = URL.canParse(env.PUBLIC_URL) ? new URL(env.PUBLIC_URL) : null
-  const origin = site?.protocol === 'https:' && site.href === site.origin+'/' &&
-    !['localhost','127.0.0.1','[::1]'].includes(site.hostname) ? site.origin : null
+function localStore(env) {
   const db = new DatabaseSync(env.BOOKINGS_DB || 'bookings.sqlite')
   db.exec(`CREATE TABLE IF NOT EXISTS bookings (
     id TEXT PRIMARY KEY, club TEXT NOT NULL, details TEXT NOT NULL, amount INTEGER NOT NULL,
@@ -45,6 +41,29 @@ export function payments(env, request = fetch) {
   if (!db.prepare('PRAGMA table_info(bookings)').all().some(c=>c.name==='receipt_hash'))
     db.exec('ALTER TABLE bookings ADD COLUMN receipt_hash TEXT')
   const find = db.prepare('SELECT * FROM bookings WHERE id=?')
+  db.exec('CREATE TABLE IF NOT EXISTS club_prices (club TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  const catalog = club => {
+    const row = db.prepare('SELECT data FROM club_prices WHERE club=?').get(club)
+    return row ? JSON.parse(row.data) : prices[club]
+  }
+  return {
+    receiver, catalog,
+    find: id => find.get(id),
+    setPrices: (club,data) => db.prepare('INSERT OR REPLACE INTO club_prices VALUES(?,?)').run(club,JSON.stringify(data)),
+    setReceiver: (club,tag) => db.prepare('INSERT OR REPLACE INTO receivers VALUES(?,?)').run(club,tag),
+    bookings: club => db.prepare('SELECT id,details,amount FROM bookings WHERE club=? AND txn IS NOT NULL ORDER BY paid_at DESC').all(club),
+    insert: row => db.prepare('INSERT INTO bookings(id,club,details,amount,expires,handle,receipt_hash) VALUES(?,?,?,?,?,?,?)')
+      .run(row.id,row.club,row.details,row.amount,row.expires,row.handle,row.receipt_hash),
+    link: (id,url) => db.prepare('UPDATE bookings SET url=? WHERE id=?').run(url,id),
+    confirm: (row,txn) => db.prepare('UPDATE bookings SET txn=?, paid_at=? WHERE id=? AND txn IS NULL').run(txn,Date.now(),row.id)
+  }
+}
+
+export function payments(env, request = fetch, store = localStore(env)) {
+  const api = express.Router()
+  const site = URL.canParse(env.PUBLIC_URL) ? new URL(env.PUBLIC_URL) : null
+  const origin = site?.protocol === 'https:' && site.href === site.origin+'/' &&
+    !['localhost','127.0.0.1','[::1]'].includes(site.hostname) ? site.origin : null
   const key = club => env['INFINITEPAY_KEY_' + club]
   async function provider(club, path, body) {
     if (!body.handle && !key(club)) throw Error('Missing account')
@@ -59,27 +78,24 @@ export function payments(env, request = fetch) {
     return response.json()
   }
   api.use(express.json({limit:'16kb'}))
-  db.exec('CREATE TABLE IF NOT EXISTS club_prices (club TEXT PRIMARY KEY, data TEXT NOT NULL)')
-  const catalog = club => {
-    const row = db.prepare('SELECT data FROM club_prices WHERE club=?').get(club)
-    return row ? JSON.parse(row.data) : prices[club]
-  }
-  api.get('/prices', (req,res) => {
-    res.set('Cache-Control','no-store').json(Object.fromEntries(Object.keys(prices).map(id=>[id,catalog(id)])))
+  const catalog = async id => (await store.catalog(id)) ?? prices[id]
+  api.get('/prices', async (req,res) => {
+    const entries = await Promise.all(Object.keys(prices).map(async id=>[id,await catalog(id)]))
+    res.set('Cache-Control','no-store').json(Object.fromEntries(entries))
   })
   api.use((req,res,next) => {
     res.set('Cache-Control','no-store')
     if (!req.body || !req.is('application/json')) return res.sendStatus(400)
     next()
   })
-  api.post(['/bookings','/receiver','/prices'], (req,res) => {
+  api.post(['/bookings','/receiver','/prices'], async (req,res) => {
     const club = req.body.clubId
     if (typeof club !== 'string' || !Object.hasOwn(prices,club)) return res.sendStatus(400)
-    const secret = env[(req.path === '/receiver' ? 'RECEIVER_TOKEN_' : 'BOOKINGS_TOKEN_')+club]
-    const token = Buffer.from(req.get('Authorization') || '')
-    const expected = Buffer.from('Bearer '+secret)
-    if (!secret || secret.length < 32 || token.length !== expected.length ||
-        !timingSafeEqual(token,expected)) return res.sendStatus(403)
+    const name = (req.path === '/receiver' ? 'RECEIVER_TOKEN_' : 'BOOKINGS_TOKEN_')+club
+    const expected = env[name+'_HASH'] || (env[name]?.length >= 32 && digest(env[name]))
+    const token = req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
+    if (!token || !expected || expected.length !== 64 ||
+        !timingSafeEqual(Buffer.from(digest(token)),Buffer.from(expected))) return res.sendStatus(403)
     if (req.path === '/prices') {
       const values = req.body.prices
       const fields = Object.keys(prices[club])
@@ -87,33 +103,33 @@ export function payments(env, request = fetch) {
           values[k] < 0 || values[k] > 1000000 || Math.round(values[k]*100)/100 !== values[k]))
         return res.status(400).json({error:'Use um preço adulto positivo e valores com até duas casas decimais.'})
       const data = Object.fromEntries(fields.map(k=>[k,values[k]]))
-      db.prepare('INSERT INTO club_prices VALUES(?,?) ON CONFLICT(club) DO UPDATE SET data=excluded.data').run(club,JSON.stringify(data))
+      await store.setPrices(club,data)
       return res.json(data)
     }
     if (req.path === '/receiver') {
       if (req.body.handle !== undefined) {
         const handle = typeof req.body.handle === 'string' ? req.body.handle.trim().replace(/^\$/, '') : ''
         if (!/^[a-zA-Z0-9_-]{1,100}$/.test(handle)) return res.status(400).json({error:'Confira a InfiniteTag, sem espaços.'})
-        db.prepare('INSERT INTO receivers(club,handle) VALUES(?,?) ON CONFLICT(club) DO UPDATE SET handle=excluded.handle').run(club,handle)
+        await store.setReceiver(club,handle)
       }
-      return res.json({handle:receiver(club) || '', publicUrlReady:Boolean(origin)})
+      return res.json({handle:await store.receiver(club) || '', publicUrlReady:Boolean(origin)})
     }
-    const rows = db.prepare('SELECT id,details,amount FROM bookings WHERE club=? AND txn IS NOT NULL ORDER BY paid_at DESC').all(club)
+    const rows = await store.bookings(club)
     res.json(rows.map(({id,details,amount}) => ({id, details:JSON.parse(details),amount})))
   })
   api.post('/checkout', async (req,res) => {
     const {body} = req
     const {clubId, date, quantities, attempt} = body
-    const amount = quote(body, catalog)
+    const amount = await quote(body, catalog)
     if (!amount || amount !== body.amount || typeof attempt !== 'string' ||
         !/^[a-f0-9-]{36}$/.test(attempt)) return res.status(400).json({error:'Confira os dados, os ingressos e os preços da reserva.'})
     if (amount < 100) return res.status(400).json({error:'O pagamento mínimo da InfinitePay é R$ 1,00, inclusive no Pix.'})
-    const handle = receiver(clubId)
+    const handle = await store.receiver(clubId)
     if (!handle)
       return res.status(503).json({error:'Pagamento online ainda não habilitado para este clube.'})
     if (!origin) return res.status(503).json({error:'O site ainda precisa de um endereço HTTPS para confirmar a reserva automaticamente.'})
     const details = JSON.stringify({date, quantities})
-    const existing = find.get(attempt)
+    const existing = await store.find(attempt)
     if (existing) {
       if (ownsOrder(req,existing) && existing.club === clubId && existing.handle === handle && existing.details === details && existing.amount === amount &&
           existing.url && !existing.txn && existing.expires > Date.now()) return res.json({url:existing.url})
@@ -121,8 +137,7 @@ export function payments(env, request = fetch) {
     }
     const expires = key(clubId) ? Date.now()+600000 : Number.MAX_SAFE_INTEGER
     const token = randomBytes(32).toString('hex')
-    db.prepare('INSERT INTO bookings(id,club,details,amount,expires,handle,receipt_hash) VALUES(?,?,?,?,?,?,?)')
-      .run(attempt,clubId,details,amount,expires,handle,digest(token))
+    await store.insert({id:attempt,club:clubId,details,amount,expires,handle,receipt_hash:digest(token)})
     res.cookie('receipt_'+attempt,token,{httpOnly:true,secure:true,sameSite:'lax',path:'/api/infinitepay',maxAge:86400000})
     const link = await provider(clubId,'links',{
       handle,
@@ -133,13 +148,13 @@ export function payments(env, request = fetch) {
     const url = new URL(link.url)
     if (url.protocol !== 'https:' || url.username || url.password ||
         !/(^|\.)infinitepay\.(io|com\.br)$/.test(url.hostname)) throw Error('Invalid link')
-    db.prepare('UPDATE bookings SET url=? WHERE id=?').run(url.href,attempt)
+    await store.link(attempt,url.href)
     res.json({url:url.href})
   })
   api.post(['/webhook','/status'], async (req,res) => {
     const webhook = req.path === '/webhook'
     const {order_nsu:id, transaction_nsu:txn, invoice_slug, slug = invoice_slug} = req.body
-    const row = validText(id) && find.get(id)
+    const row = validText(id) && await store.find(id)
     if (!row) return res.sendStatus(404)
     if (!webhook && !ownsOrder(req,row)) return res.sendStatus(403)
     if (!row.txn && validText(txn) && validText(slug)) {
@@ -149,10 +164,10 @@ export function payments(env, request = fetch) {
             (check.transaction_nsu && check.transaction_nsu !== txn) ||
             (check.slug && check.slug !== slug) || (check.invoice_slug && check.invoice_slug !== slug) ||
             (check.handle && check.handle !== row.handle)) return res.sendStatus(409)
-        db.prepare('UPDATE bookings SET txn=?, paid_at=? WHERE id=? AND txn IS NULL').run(txn,Date.now(),id)
+        await store.confirm(row,txn)
       }
     }
-    const saved = find.get(id)
+    const saved = await store.find(id)
     if (webhook && saved.txn) return res.json({success:true})
     if (saved.txn) return res.json({status:'paid',id,clubId:saved.club,date:JSON.parse(saved.details).date,amount:saved.amount})
     res.status(webhook ? 503 : 200).json({status:Date.now()>saved.expires?'expired':'pending'})

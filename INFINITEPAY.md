@@ -1,5 +1,11 @@
 # InfinitePay no Clube Reserve
 
+## Vercel
+
+A função em `api/infinitepay/[action].js` usa um Vercel Blob privado conectado via BLOB_READ_WRITE_TOKEN. Defina PUBLIC_URL no ambiente de produção e configure os hashes SHA-256 em hexadecimal das chaves administrativas com sufixo _HASH. Use senhas distintas por clube. Cadastre as tags e os preços no ambiente de destino. A configuração local do SQLite não é transferida automaticamente. Separe os armazenamentos de produção e prévia.
+
+## Servidor local
+
 Use Node 22.19 ou mais recente em um servidor único com armazenamento persistente. Execute npm ci, npm run build e npm start. Encaminhe o domínio HTTPS inteiro à porta PORT (padrão 3000). Publicar apenas dist ou usar npm run preview deixa a API indisponível. Não publique o Vite de desenvolvimento.
 
 ## Configuração
