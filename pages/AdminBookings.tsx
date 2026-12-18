@@ -1,3 +1,4 @@
+import {AdminTickets} from '../components/Tickets';
 import React,{useEffect,useRef,useState} from 'react'
 import {useSearchParams} from 'react-router-dom'
 import {ChevronRight,X,Copy,Search} from 'lucide-react'
@@ -40,6 +41,7 @@ function Details({item,close}:{item:Booking,close:()=>void}){
       const {data,error}=await supabase.from('bookings')
         .update({visit_date:date===item.originalDate?null:date,internal_note:note})
         .eq('id',item.id).eq('revision',revision).select('revision').maybeSingle()
+      if(error?.message==='ALREADY_ADMITTED'){setFeedback('A reserva já teve entrada registrada e não pode ser reagendada.');return}
       if(error?.message==='DAY_BLOCKED'||error?.message==='DAY_FULL') {setFeedback('Data bloqueada ou sem vagas suficientes. Escolha outra data.');return}
       if(error) throw error
       if(!data) {setFeedback('O registro mudou ou seu acesso foi revogado. Feche e abra a reserva novamente.');refresh();return}
@@ -64,6 +66,7 @@ function Details({item,close}:{item:Booking,close:()=>void}){
       <div>Adultos · {item.quantities.adult} &nbsp; Motos · {item.quantities.moto}</div>
       {item.paidAt && <p className="text-sm">Pagamento em {timestamp(item.paidAt)}</p>}
     </div>
+    {item.status==='paid' && !item.review && <AdminTickets keyDate={item.date} order={item.id} clubId={item.clubId}/>}
     {item.status==='paid' && <form className="grid gap-4 mt-5" onSubmit={save}>
       <label>Data da visita
         <input className="w-full mt-1" type="date" required min={date===saved.date?undefined:localDay()} value={date} onChange={e=>{setDate(e.target.value);setFeedback('')}}/>

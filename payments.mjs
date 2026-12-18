@@ -86,6 +86,23 @@ export function payments(env, request = fetch, fallback) {
   const validRates = values => values && values.adult > 0 && Object.keys(values).length === 5 &&
     Object.keys(prices['1']).every(k => Number.isFinite(values[k]) && values[k]>=0 && values[k]<=1000000 && Math.round(values[k]*100)/100===values[k])
   const bearer = req => req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
+  api.post(['/admit','/tickets','/gate'],async(req,res)=>{
+    res.set('Cache-Control','private, no-store')
+    const {clubId,code,order}=req.body || {}
+    const token=bearer(req)
+    const actor=token && store.identity && await store.identity(token)
+    if(!actor || !actor.user_id || typeof clubId!=='string' || !/^[a-z0-9-]{1,64}$/.test(clubId) ||
+       (actor.role!=='admin' && actor.club_id!==clubId)) return res.sendStatus(403)
+    if(req.path==='/gate') return res.json(await store.gate(clubId))
+    if(req.path==='/admit'){
+      if(typeof code!=='string' || !/^[0-9A-F]{24}$/.test(code)) return res.json({status:'invalid'})
+      return res.json(await store.admit(clubId,code,actor.user_id))
+    }
+    if(typeof order!=='string' || !/^[a-f0-9-]{36}$/.test(order))return res.sendStatus(400)
+    const row=await store.find(order)
+    if(!row?.txn || row.club!==clubId || row.needs_review)return res.sendStatus(404)
+    return res.json({...await store.tickets(row),date:row.visit_date||JSON.parse(row.details).date})
+  })
   api.post('/calendar',async(req,res)=>{
     const {clubId,start,end,admin,slots,action}=req.body || {}
     const validDay=d=>typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) &&
@@ -192,7 +209,7 @@ export function payments(env, request = fetch, fallback) {
     const expires = (store.calendar || key(clubId)) ? Date.now()+600000 : Number.MAX_SAFE_INTEGER
     const token = randomBytes(32).toString('hex')
     await store.insert({id:attempt,club:clubId,details,amount,expires,handle,receipt_hash:digest(token)})
-    res.cookie('receipt_'+attempt,token,{httpOnly:true,secure:true,sameSite:'lax',path:'/api/infinitepay',maxAge:86400000})
+    res.cookie('receipt_'+attempt,token,{httpOnly:true,secure:true,sameSite:'lax',path:'/api/infinitepay',maxAge:Math.min(365*86400000,Date.parse(date+'T23:59:59-03:00')-Date.now()+86400000)})
     const link = await provider(clubId,'links',{
       handle,
       order_nsu:attempt, items:[{description:'Day Use • Clube '+clubId+' • '+date,quantity:1,price:amount}],
@@ -224,10 +241,11 @@ export function payments(env, request = fetch, fallback) {
     const saved = await store.find(id)
     if (webhook && saved.txn) return res.json({success:true})
     if (saved.txn && saved.needs_review) return res.json({status:'review'})
-    if (saved.txn) return res.json({status:'paid',id,clubId:saved.club,date:saved.visit_date || JSON.parse(saved.details).date,amount:saved.amount})
+    if (saved.txn) return res.json({...(store.tickets ? await store.tickets(saved) : {}),status:'paid',id,clubId:saved.club,date:saved.visit_date || JSON.parse(saved.details).date,amount:saved.amount})
     res.status(webhook ? 503 : 200).json({status:Date.now()>saved.expires?'expired':'pending'})
   })
   api.use((err,req,res,next) => {
+    if(['/admit','/gate','/tickets'].includes(req.path)) return res.status(503).json({error:'Não foi possível consultar os ingressos.'})
     const message={DAY_BLOCKED:'Data bloqueada pelo clube.',DAY_FULL:'Não há vagas suficientes para esta data.',
       CAPACITY_IN_USE:'O limite é menor que o número de vagas já ocupadas ou em pagamento.',
       INVALID_RANGE:'Confira as datas escolhidas.',INVALID_CAPACITY:'Limite inválido.'}[err.message]

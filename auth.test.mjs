@@ -106,12 +106,36 @@ test('lotação, bloqueios, vencimento, confirmação tardia e reagendamento',as
   await set(null)
   await set(null,day,next)
   assert.equal((await calendar())[1].override_slots,null)
+  await pg.exec('reset role')
+  await pg.exec(await readFile('supabase/migrations/20261218231307_admission_tickets.sql','utf8'))
+  const actor='11111111-1111-4111-8111-111111111111'
+  await pg.exec(`insert into auth.users values('${actor}');
+    insert into staff values('${actor}','club_admin','1');set role authenticated;`)
+  await assert.rejects(pg.query('select * from admission_tickets'),/permission denied/)
+  await assert.rejects(pg.query("select admit_ticket('1','x',null)"),/permission denied/)
+  await pg.exec('set role service_role')
+  const tickets=async id=>(await pg.query('select code from admission_tickets where booking_id=$1',[id])).rows
+  assert.equal((await tickets(first)).length,2)
+  const admit=async(code,club='1')=>(await pg.query('select admit_ticket($1,$2,$3) as r',[club,code,actor])).rows[0].r.status
+  assert.equal(await admit((await tickets(other))[0].code),'date')
+  const today=(await pg.query("select (now() at time zone 'America/Sao_Paulo')::date::text d")).rows[0].d
+  const id=await book(2,'1',today)
+  assert.equal((await tickets(id)).length,0)
+  await pg.query("update bookings set paid_at=3,txn='gate' where id=$1",[id])
+  const issued=await tickets(id)
+  assert.equal(issued.length,2)
+  const code=issued[0].code
+  assert.equal(await admit(code,'2'),'denied')
+  assert.equal(await admit('invalid'),'invalid')
+  assert.deepEqual((await Promise.all([admit(code),admit(code)])).sort(),['accepted','used'])
+  await assert.rejects(pg.query('update bookings set visit_date=$1 where id=$2',[next,id]),/ALREADY_ADMITTED/)
+  assert.equal((await pg.query("select gate_summary('1') s")).rows[0].s.entered,1)
 })
 
 test('API confere o vínculo antes de autorizar qualquer gravação',async t=>{
   const store={
     calendar:async()=>[{day:'2099-09-09',base:5,override_slots:null,paid:2,held:1}],
-    identity:async token=>token==='gestor'?{role:'club_admin',club_id:'1'}:null,
+    identity:async token=>token==='gestor'?{user_id:'manager',role:'club_admin',club_id:'1'}:null,
     saveClub:async(id,data)=>({id,...data}),
     catalog:async()=>({adult:1}), receiver:async()=> 'teste'
   }
@@ -120,7 +144,7 @@ test('API confere o vínculo antes de autorizar qualquer gravação',async t=>{
   await new Promise(resolve=>server.once('listening',resolve))
   const call=(path,body,token='gestor')=>fetch('http://127.0.0.1:'+server.address().port+'/'+path,
     {method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)})
-  for(const path of ['prices','bookings','receiver']){
+  for(const path of ['prices','bookings','receiver','gate','admit','tickets']){
     assert.equal((await call(path,{clubId:'2'})).status,403)
     assert.equal((await call(path,{clubId:'1'},'desconhecido')).status,403)
   }

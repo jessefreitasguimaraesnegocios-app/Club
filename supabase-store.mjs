@@ -16,6 +16,15 @@ export function supabaseStore(env, legacy) {
   return {
     calendar:(club,start,end)=>result(db.rpc('club_calendar',{p_club:club,p_start:start,p_end:end})),
     configure:(club,slots,start,end)=>result(db.rpc('configure_capacity',{p_club:club,p_slots:slots,p_start:start,p_end:end})),
+    admit:(club,code,user)=>result(db.rpc('admit_ticket',{p_club:club,p_code:code,p_actor:user})),
+    gate:club=>result(db.rpc('gate_summary',{p_club:club})),
+    async tickets(row) {
+      const [club,tickets]=await Promise.all([
+        one('clubs','id',row.club),
+        result(db.from('admission_tickets').select('ordinal,code,checked_at').eq('booking_id',row.id).order('ordinal'))
+      ])
+      return {clubName:club?.name,tickets}
+    },
     async identity(token) {
       const {data:{user},error} = await db.auth.getUser(token)
       if (error || !user?.email_confirmed_at) return null

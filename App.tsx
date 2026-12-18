@@ -1,3 +1,4 @@
+import Gate from './pages/Gate';
 import {bookingModel} from './finance.mjs';
 import Capacity from './pages/Capacity';
 import AdminNav from './components/AdminNav';
@@ -149,6 +150,7 @@ const App: React.FC = () => {
               element={!authReady ? <p className="p-8">Verificando acesso…</p> : currentUser ? (
                 <Routes>
                   <Route path="dashboard" element={<AdminDashboard />} />
+                  <Route path="gate" element={<Gate />} />
                   <Route path="capacity" element={<Capacity />} />
                   <Route path="clubs" element={<AdminClubs />} />
                   <Route path="bookings" element={<AdminBookings />} />

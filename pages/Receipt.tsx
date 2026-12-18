@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { INITIAL_CLUBS } from '../mockData';
+import {Tickets, type TicketData} from '../components/Tickets';
 
 export default function Receipt() {
   const [round, retry] = useState(0);
   const [message, setMessage] = useState('Consultando pagamento…');
-  const [receipt, setReceipt] = useState<{clubId:string, date:string, amount:number}>();
+  const [receipt, setReceipt] = useState<TicketData & {amount:number}>();
   const params = new URLSearchParams(location.search);
   const order = params.get('order_nsu');
   useEffect(() => {
@@ -43,8 +43,9 @@ export default function Receipt() {
     <section className="w-full max-w-md rounded-3xl bg-white p-8 text-center space-y-5">
       <p className="font-bold text-teal-700">Clube Reserve • InfinitePay</p>
       <h1 aria-live="polite" className="text-2xl font-bold">{receipt ? 'Reserva confirmada!' : message}</h1>
-      {receipt ? <p>{INITIAL_CLUBS.find(c=>c.id===receipt.clubId)?.name} • {receipt.date.split('-').reverse().join('/')} • {(receipt.amount/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>
+      {receipt ? <p>{receipt.clubName} • {receipt.date.split('-').reverse().join('/')} • {(receipt.amount/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>
         : <button className="bg-teal-700 text-white px-5 py-3 rounded-xl" onClick={()=>retry(round+1)}>Consultar novamente</button>}
+      {receipt?.tickets?.length ? <Tickets data={receipt}/> : receipt && <p>Consulte o clube com o código abaixo para obter seus ingressos.</p>}
       <p className="break-all text-sm">Guarde o código da reserva<br/>{order}</p>
       <a className="block underline" href="/">Voltar ao início</a>
     </section>

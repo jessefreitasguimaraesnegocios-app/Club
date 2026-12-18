@@ -9,13 +9,14 @@ export default function AdminNav(){
   const location=useLocation()
   if(!location.pathname.startsWith('/admin/')) return null
   return <div className="admin-strip"><div className="admin-width flex items-center justify-between gap-2">
-    <nav aria-label="Administração" className="flex gap-2 sm:gap-7">
+    <nav aria-label="Administração" className="flex gap-3 sm:gap-7 overflow-x-auto whitespace-nowrap">
       <NavLink to="/admin/dashboard">Visão geral</NavLink>
       <NavLink to="/admin/bookings">Reservas</NavLink>
       <NavLink to="/admin/capacity">Lotação</NavLink>
+      <NavLink to="/admin/gate">Portaria</NavLink>
       <NavLink to="/admin/clubs">Clubes</NavLink>
     </nav>
-    <button aria-label="Atualizar dados" disabled={loading} onClick={()=>refresh()} className="flex gap-2 items-center text-sm">
+    <button aria-label="Atualizar dados" disabled={loading} onClick={()=>refresh()} className="flex shrink-0 gap-2 items-center text-sm">
       <RefreshCw size={16} className={loading?'animate-spin':''}/>
       <span className="hidden sm:inline">{lastSync?'Atualizado às '+new Date(lastSync).toLocaleTimeString('pt-BR'):'Atualizar'}</span>
     </button>
