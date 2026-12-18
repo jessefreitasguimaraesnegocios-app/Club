@@ -6,7 +6,7 @@ import {supabase} from '../auth'
 import type {Booking} from '../types'
 import {localDay,brDate,money,timestamp} from '../finance.mjs'
 
-const labels={paid:'Pago',pending:'Pendente',expired:'Vencido'}
+const labels={paid:'Pago',pending:'Pendente',expired:'Vencido',review:'Revisar vaga'}
 
 export function ClubSelect({value,change}:{value:string,change:(value:string)=>void}){
   const {clubs,currentUser,bookings}=useApp()
@@ -40,6 +40,7 @@ function Details({item,close}:{item:Booking,close:()=>void}){
       const {data,error}=await supabase.from('bookings')
         .update({visit_date:date===item.originalDate?null:date,internal_note:note})
         .eq('id',item.id).eq('revision',revision).select('revision').maybeSingle()
+      if(error?.message==='DAY_BLOCKED'||error?.message==='DAY_FULL') {setFeedback('Data bloqueada ou sem vagas suficientes. Escolha outra data.');return}
       if(error) throw error
       if(!data) {setFeedback('O registro mudou ou seu acesso foi revogado. Feche e abra a reserva novamente.');refresh();return}
       setRevision(data.revision)
@@ -57,7 +58,8 @@ function Details({item,close}:{item:Booking,close:()=>void}){
       <button aria-label="Copiar código" onClick={()=>navigator.clipboard.writeText(item.id).then(()=>setFeedback('Código copiado.')).catch(()=>setFeedback('Selecione o código para copiar.'))}><Copy size={15}/></button>
     </div>
     <div className="p-4 rounded-xl bg-slate-50 space-y-2">
-      <div className="flex justify-between"><span className={'state '+item.status}>{labels[item.status]}</span><b>{money(item.amount)}</b></div>
+      <div className="flex justify-between"><span className={'state '+item.status}>{labels[item.review?'review':item.status]}</span><b>{money(item.amount)}</b></div>
+            {item.review && <p className="text-orange-800">Pagamento recebido sem vaga garantida. Reagende para uma data disponível.</p>}
       <div>Visita em {brDate(saved.date)}</div>
       <div>Adultos · {item.quantities.adult} &nbsp; Motos · {item.quantities.moto}</div>
       {item.paidAt && <p className="text-sm">Pagamento em {timestamp(item.paidAt)}</p>}
@@ -89,7 +91,7 @@ export function BookingList({rows,empty}:{rows:Booking[],empty:string}){
     {rows.map(row=><button key={row.id} className="booking-row" onClick={()=>select(row.id)}>
       <span><b>{row.clubName}</b><small className="block">#{row.id.slice(0,8)} · {row.quantities.adult} adulto(s)</small></span>
       <span>Visita · {brDate(row.date)}<small className="block">{row.paidAt ? 'Pago em '+brDate(localDay(row.paidAt)) : 'Sem confirmação'}</small></span>
-      <span className={'state '+row.status}>{labels[row.status]}</span>
+      <span className={'state '+row.status}>{labels[row.review?'review':row.status]}</span>
       <b>{money(row.amount)}</b><ChevronRight size={16}/>
     </button>)}
     {current && <Details item={current} close={()=>select('')}/>}
@@ -110,7 +112,7 @@ export default function AdminBookings(){
     setParams(next,{replace:true});setLimit(30)
   }
   const term=search.toLowerCase().replace(/^#/,'').trim()
-  const rows=bookings.filter(b=>(!club||b.clubId===club)&&(!status||b.status===status)&&(!date||b.date===date)
+  const rows=bookings.filter(b=>(!club||b.clubId===club)&&(!status||b.status===status||(status==='review'&&b.review))&&(!date||b.date===date)
     &&(b.id.includes(term)||b.clubName.toLowerCase().includes(term))).reverse()
   return <div className="admin-width management">
     <header className="admin-heading"><h1>Reservas</h1>

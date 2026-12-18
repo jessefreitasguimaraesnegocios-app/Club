@@ -1,4 +1,5 @@
 import {bookingModel} from './finance.mjs';
+import Capacity from './pages/Capacity';
 import AdminNav from './components/AdminNav';
 import {supabase, profile, settingPassword} from './auth';
 
@@ -105,7 +106,7 @@ const App: React.FC = () => {
           const rows:any[]=[];
           for(let offset=0;;offset+=500){
             const page=await supabase.from('bookings')
-              .select('id,club,amount,details,paid_at,expires,created_at,revision,visit_date,internal_note,changes')
+              .select('id,club,amount,details,paid_at,expires,created_at,needs_review,revision,visit_date,internal_note,changes')
               .order('created_at').order('id').range(offset,offset+499);
             if(page.error) throw page.error;
             rows.push(...page.data);
@@ -148,6 +149,7 @@ const App: React.FC = () => {
               element={!authReady ? <p className="p-8">Verificando acesso…</p> : currentUser ? (
                 <Routes>
                   <Route path="dashboard" element={<AdminDashboard />} />
+                  <Route path="capacity" element={<Capacity />} />
                   <Route path="clubs" element={<AdminClubs />} />
                   <Route path="bookings" element={<AdminBookings />} />
                   <Route path="*" element={<Navigate to="dashboard" replace />} />

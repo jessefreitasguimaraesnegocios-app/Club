@@ -28,6 +28,7 @@ export default function Receipt() {
           setReceipt(result);
           return;
         }
+        if (result.status === 'review') return setMessage('Pagamento recebido após o vencimento. A vaga precisa de confirmação pelo clube. Guarde o código e não pague novamente.');
         if (result.status === 'expired') return setMessage('Link expirado. Se houve débito, consulte o clube antes de pagar novamente.');
         setMessage('Aguardando confirmação da InfinitePay. Não repita o pagamento.');
         if (n < 6) timer = window.setTimeout(() => check(n+1), 5000);

@@ -28,10 +28,13 @@ test('RLS: visitante, gestor, administrador e revogação',async t=>{
     update clubs set active=false where id='3';
     insert into staff values ('${manager}','club_admin','1'),('${admin}','admin',null);
     insert into bookings(id,club,details,amount,expires,handle)
-      select gen_random_uuid(),id,'{"date":"2026-01-01"}',100,100000,'lojista' from clubs;
+      select gen_random_uuid(),id,'{"date":"2026-01-01","quantities":{"adult":1}}',100,100000,'lojista' from clubs;
     update bookings set paid_at=100,txn='sale-'||club where club in ('1','2');
     set role anon;
   `)
+  await pg.exec('reset role')
+  await pg.exec(await readFile('supabase/migrations/20261218230301_club_capacity.sql','utf8'))
+  await pg.exec('set role anon')
   const count=async table=>(await pg.query('select count(id)::int as n from '+table)).rows[0].n
   assert.equal(await count('clubs'),2)
   await assert.rejects(pg.query('select id from bookings'),/permission denied/)
@@ -55,8 +58,59 @@ test('RLS: visitante, gestor, administrador e revogação',async t=>{
   assert.equal(await count('bookings'),0)
 })
 
+test('lotação, bloqueios, vencimento, confirmação tardia e reagendamento',async t=>{
+  const pg=new PGlite()
+  t.after(()=>pg.close())
+  await pg.exec(`
+    create role anon; create role authenticated; create role service_role bypassrls;
+    create schema auth; grant usage on schema auth to service_role; create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+  `)
+  for(const file of ['20261218174238_club_auth','20261218183117_reservation_management','20261218230301_club_capacity']){
+    await pg.exec(await readFile('supabase/migrations/'+file+'.sql','utf8'))
+  }
+  await pg.exec(`insert into clubs(id,name,prices) select n::text,'Teste',
+    '{"adult":1,"moto":1,"car":2,"childSmall":0,"childLarge":1}' from generate_series(1,2) n;
+    set role anon;`)
+  await assert.rejects(pg.query("select public.configure_capacity('1',1,null,null)"),/permission denied/)
+  await pg.exec('set role service_role')
+  const day='2099-09-10',next='2099-09-11'
+  const set=(slots,start=null,end=start)=>pg.query("select public.configure_capacity('1',$1,$2,$3)",[slots,start,end])
+  const calendar=async()=> (await pg.query("select * from public.club_calendar('1',$1,$2)",[day,next])).rows
+  const book=async(qty,club='1',date=day)=> (await pg.query(`
+    insert into bookings(id,club,details,amount,expires,handle)
+    values(gen_random_uuid(),$1,$2,100,9007199254740991,'teste') returning id
+  `,[club,JSON.stringify({date,quantities:{adult:qty,moto:3}})])).rows[0].id
+  assert.equal((await calendar())[0].base,null)
+  await set(2)
+  const first=await book(2)
+  assert.equal(Number((await calendar())[0].held),2)
+  await assert.rejects(book(1),/DAY_FULL/)
+  await assert.rejects(set(1),/CAPACITY_IN_USE/)
+  await book(3,'2')
+  await pg.query('update bookings set expires=1 where id=$1',[first])
+  const other=await book(2)
+  await pg.query("update bookings set paid_at=1,txn='late' where id=$1",[first])
+  assert.equal((await pg.query('select needs_review from bookings where id=$1',[first])).rows[0].needs_review,true)
+  await set(0,day,next)
+  await assert.rejects(book(1,'1',next),/DAY_BLOCKED/)
+  await pg.query("update bookings set paid_at=2,txn='paid' where id=$1",[other])
+  assert.equal(Number((await calendar())[0].paid),2)
+  await assert.rejects(pg.query('update bookings set visit_date=$1 where id=$2',[next,first]),/DAY_BLOCKED/)
+  await set(3,next)
+  await pg.query('update bookings set visit_date=$1 where id=$2',[next,first])
+  assert.equal(Number((await calendar())[1].paid),2)
+  const race=await Promise.allSettled([book(1,'1',next),book(1,'1',next)])
+  assert.equal(race.filter(r=>r.status==='fulfilled').length,1)
+  await assert.rejects(set(null,next),/CAPACITY_IN_USE/)
+  await set(null)
+  await set(null,day,next)
+  assert.equal((await calendar())[1].override_slots,null)
+})
+
 test('API confere o vínculo antes de autorizar qualquer gravação',async t=>{
   const store={
+    calendar:async()=>[{day:'2099-09-09',base:5,override_slots:null,paid:2,held:1}],
     identity:async token=>token==='gestor'?{role:'club_admin',club_id:'1'}:null,
     saveClub:async(id,data)=>({id,...data}),
     catalog:async()=>({adult:1}), receiver:async()=> 'teste'
@@ -74,6 +128,11 @@ test('API confere o vínculo antes de autorizar qualquer gravação',async t=>{
   assert.equal((await call('clubs',{id:'1',archive:true})).status,403)
   assert.equal((await call('clubs',{id:'2'})).status,403)
   assert.equal((await call('clubs',{})).status,403)
+  const period={clubId:'2',start:'2099-09-09',end:'2099-09-09'}
+  assert.equal((await call('calendar',{...period,admin:true})).status,403)
+  assert.equal((await call('calendar',{...period,action:'range',slots:0})).status,403)
+  const data=await (await call('calendar',period)).json()
+  assert.deepEqual(data.days,[{day:period.start,left:2,blocked:false}])
   const saved=await call('clubs',{id:'1',club:{name:'Clube',role:'admin',prices:{adult:1,car:1,moto:1,childSmall:0,childLarge:1}}})
   assert.equal(saved.status,200)
   assert.equal((await saved.json()).role,undefined)

@@ -25,6 +25,7 @@ export interface Booking {
   clubId: string;
   clubName: string;
   date: string;
+  review:boolean;
   originalDate: string;
   paidAt: number | null;
   createdAt: string;

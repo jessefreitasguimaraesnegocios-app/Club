@@ -14,7 +14,7 @@ export function bookingModel(row,clubs,now=Date.now()) {
     date, originalDate:row.details.date, quantities:row.details.quantities,
     paidAt:row.paid_at, createdAt:row.created_at, amount:row.amount,
     status:row.paid_at ? 'paid' : expired ? 'expired' : 'pending',
-    revision:row.revision, note:row.internal_note, changes:row.changes
+    review:!!row.needs_review,revision:row.revision, note:row.internal_note, changes:row.changes
   }
 }
 

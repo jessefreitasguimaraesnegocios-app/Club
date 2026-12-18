@@ -86,6 +86,34 @@ export function payments(env, request = fetch, fallback) {
   const validRates = values => values && values.adult > 0 && Object.keys(values).length === 5 &&
     Object.keys(prices['1']).every(k => Number.isFinite(values[k]) && values[k]>=0 && values[k]<=1000000 && Math.round(values[k]*100)/100===values[k])
   const bearer = req => req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
+  api.post('/calendar',async(req,res)=>{
+    const {clubId,start,end,admin,slots,action}=req.body || {}
+    const validDay=d=>typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+      Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d
+    const validRange=validDay(start)&&validDay(end)&&end>=start&&Date.parse(end)-Date.parse(start)<=365*86400000
+    if(typeof clubId!=='string'|| !/^[a-z0-9-]{1,64}$/.test(clubId) || (!validRange && action!=='base'))
+      return res.status(400).json({error:'Selecione um período de até 366 dias.'})
+    if(admin || action) {
+      const token=bearer(req)
+      const actor=token && store.identity && await store.identity(token)
+      if(!actor || (actor.role!=='admin' && actor.club_id!==clubId)) return res.sendStatus(403)
+    }
+    if(action){
+      if(!['base','range'].includes(action) || (slots!==null && (!Number.isInteger(slots)||slots<0||slots>1000000)) ||
+        (action==='base' ? slots===0 : start<nowBR())) return res.status(400).json({error:'Confira as datas e a lotação.'})
+      await store.configure(clubId,slots,action==='base'?null:start,action==='base'?null:end)
+      return res.json({ok:true})
+    }
+    if(!store.calendar) return res.json({unlimited:true,days:[]})
+    const rows=await store.calendar(clubId,start,end)
+    const days=rows.map(row=>{
+      const limit=row.override_slots ?? row.base
+      const left=limit===null?null:Math.max(0,limit-row.paid-row.held)
+      const info={day:row.day,blocked:limit===0,left}
+      return admin?{...info,limit,custom:row.override_slots!==null,paid:row.paid,held:row.held}:info
+    })
+    return res.json({days,base:admin?rows[0]?.base:undefined})
+  })
   api.post('/clubs', async (req,res)=>{
     const token = bearer(req)
     const actor = token && store.identity && await store.identity(token)
@@ -161,7 +189,7 @@ export function payments(env, request = fetch, fallback) {
           existing.url && !existing.txn && existing.expires > Date.now()) return res.json({url:existing.url})
       return res.status(409).json({error:'Pedido em processamento ou encerrado. Confira sua reserva antes de tentar novamente.'})
     }
-    const expires = key(clubId) ? Date.now()+600000 : Number.MAX_SAFE_INTEGER
+    const expires = (store.calendar || key(clubId)) ? Date.now()+600000 : Number.MAX_SAFE_INTEGER
     const token = randomBytes(32).toString('hex')
     await store.insert({id:attempt,club:clubId,details,amount,expires,handle,receipt_hash:digest(token)})
     res.cookie('receipt_'+attempt,token,{httpOnly:true,secure:true,sameSite:'lax',path:'/api/infinitepay',maxAge:86400000})
@@ -195,10 +223,15 @@ export function payments(env, request = fetch, fallback) {
     }
     const saved = await store.find(id)
     if (webhook && saved.txn) return res.json({success:true})
+    if (saved.txn && saved.needs_review) return res.json({status:'review'})
     if (saved.txn) return res.json({status:'paid',id,clubId:saved.club,date:saved.visit_date || JSON.parse(saved.details).date,amount:saved.amount})
     res.status(webhook ? 503 : 200).json({status:Date.now()>saved.expires?'expired':'pending'})
   })
   api.use((err,req,res,next) => {
+    const message={DAY_BLOCKED:'Data bloqueada pelo clube.',DAY_FULL:'Não há vagas suficientes para esta data.',
+      CAPACITY_IN_USE:'O limite é menor que o número de vagas já ocupadas ou em pagamento.',
+      INVALID_RANGE:'Confira as datas escolhidas.',INVALID_CAPACITY:'Limite inválido.'}[err.message]
+    if(typeof message==='string') return res.status(409).json({error:message,capacity:true})
     res.status(err.status === 400 ? 400 : 502).json({error:'Não foi possível consultar a InfinitePay. Verifique o pagamento antes de tentar novamente.'})
   })
   return api

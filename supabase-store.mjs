@@ -14,6 +14,8 @@ export function supabaseStore(env, legacy) {
   const encode = row => ({...row,details:JSON.parse(row.details)})
   const decode = row => row && ({...row,details:JSON.stringify(row.details)})
   return {
+    calendar:(club,start,end)=>result(db.rpc('club_calendar',{p_club:club,p_start:start,p_end:end})),
+    configure:(club,slots,start,end)=>result(db.rpc('configure_capacity',{p_club:club,p_slots:slots,p_start:start,p_end:end})),
     async identity(token) {
       const {data:{user},error} = await db.auth.getUser(token)
       if (error || !user?.email_confirmed_at) return null

@@ -16,7 +16,7 @@ export default function AdminDashboard(){
   const stats=summarize(rows,start,end)
   const paid=rows.filter(b=>b.status==='paid' && localDay(b.paidAt)>=start && localDay(b.paidAt)<=end)
     .sort((a,b)=>Number(b.paidAt)-Number(a.paidAt))
-  const visits=rows.filter(b=>b.date===today && b.status==='paid')
+  const visits=rows.filter(b=>b.date===today && b.status==='paid' && !b.review)
   const pending=rows.filter(b=>b.status==='pending')
   const scale=Math.max(1,...stats.days.map(d=>d.amount))
   const point=stats.days.find(d=>d.day===hover) || stats.days.find(d=>d.amount===scale) || stats.days.at(-1)!
@@ -66,6 +66,7 @@ export default function AdminDashboard(){
         </div>)}
       </section>
     </div>
+    {rows.some(b=>b.review) && <Link className="block my-4 p-4 bg-orange-50 text-orange-900 rounded-xl" to={link+'&status=review'}>Há pagamentos sem vaga confirmada. Conferir reservas →</Link>}
     <div className="action-band">
       <Link to={link+'&status=paid&date='+today}><CalendarDays size={19}/>Hoje · {visits.reduce((s,b)=>s+b.quantities.adult,0)} visitantes em {visits.length} reservas <ArrowUpRight size={16}/></Link>
       <Link to={link+'&status=pending'}>{pending.length} aguardando pagamento <ArrowUpRight size={16}/></Link>

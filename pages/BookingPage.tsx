@@ -1,3 +1,5 @@
+import {iso,useCalendar} from '../calendar';
+import {localDay} from '../finance.mjs';
 
 import React, { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -57,7 +59,12 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
            (quantities.car * prices.car);
   }, [quantities, prices]);
 
-  const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [currentMonth, setCurrentMonth] = useState(new Date(localDay()+'T12:00:00'));
+  const calendar=useCalendar(club.id,currentMonth);
+  const selected=calendar.days.find(d=>d.day===formData.date);
+  const available=calendar.unlimited?99:!selected || selected.blocked?0:Math.min(99,selected.left??99);
+  const enough=quantities.adult<=available && available>0;
+
 
   const handleNext = () => setStep(step + 1);
   const handleBack = () => setStep(step - 1);
@@ -65,7 +72,7 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
   const handleQuantity = (key: keyof typeof quantities, delta: number) => {
     setQuantities(prev => ({
       ...prev,
-      [key]: Math.min(99, Math.max(0, prev[key] + delta))
+      [key]: Math.min(key==='adult'?available:99, Math.max(0, prev[key] + delta))
     }));
   };
 
@@ -74,7 +81,7 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
   const attempt = React.useRef({ key: '', id: '' });
 
   const handleCompletePayment = async () => {
-    if (busy) return;
+    if (busy || !enough) return;
     setBusy(true);
     setError('');
     try {
@@ -91,6 +98,7 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
       }
       const result = await response.json();
       if (!response.ok || !result.url) {
+        if (result.capacity) calendar.refresh();
         setError(result.error || 'Pagamento indisponível.');
         if (response.status === 502) attempt.current.key = '';
         return;
@@ -119,37 +127,19 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
     return days;
   }, [currentMonth]);
 
-  const isToday = (date: Date) => {
-    const today = new Date();
-    return date.getDate() === today.getDate() && 
-           date.getMonth() === today.getMonth() && 
-           date.getFullYear() === today.getFullYear();
-  };
-
-  const isSelected = (date: Date) => {
-    if (!formData.date) return false;
-    const d = new Date(formData.date + 'T00:00:00');
-    return date.getDate() === d.getDate() && 
-           date.getMonth() === d.getMonth() && 
-           date.getFullYear() === d.getFullYear();
-  };
-
-  const isPast = (date: Date) => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return date < today;
-  };
+  const isToday = (date: Date) => iso(date)===localDay();
+  const isSelected = (date: Date) => iso(date)===formData.date;
+  const isPast = (date: Date) => iso(date)<localDay();
 
   const handleDateSelect = (date: Date) => {
-    if (isPast(date)) return;
-    const offset = date.getTimezoneOffset();
-    const localDate = new Date(date.getTime() - (offset * 60 * 1000));
-    setFormData({ ...formData, date: localDate.toISOString().split('T')[0] });
+    setFormData({date:iso(date)});
+    setError('');
   };
 
   const changeMonth = (offset: number) => {
     const newDate = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + offset, 1);
     setCurrentMonth(newDate);
+    setFormData({date:''});
   };
 
   return (
@@ -176,7 +166,7 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
                 <div className="flex items-center"><span className="w-6 h-4 bg-teal-500 rounded-sm mr-2"></span>Disponível</div>
                 <div className="flex items-center"><span className="w-6 h-4 border-2 border-blue-400 rounded-sm mr-2"></span>Hoje</div>
                 <div className="flex items-center"><span className="w-6 h-4 bg-slate-200 rounded-sm mr-2"></span>Indisponível</div>
-                <div className="flex items-center cursor-pointer hover:text-slate-600">Preços podem variar <HelpCircle className="w-4 h-4 ml-1" /></div>
+                <span className="text-red-800">× Bloqueado</span><span className="text-amber-800">0 Lotado</span>
               </div>
 
               <div className="flex items-center justify-between mb-8">
@@ -192,25 +182,35 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
               <div className="grid grid-cols-7 gap-2">
                 {daysInMonth.map((date, idx) => {
                   if (!date) return <div key={idx} className="h-12" />;
-                  const isDatePast = isPast(date);
+                  const day=calendar.days.find(d=>d.day===iso(date));
+                  const blocked=day?.blocked;
+                  const full=day?.left===0&&!blocked;
+                  const isDatePast = isPast(date)||blocked||full||!calendar.ready;
+                  const label=isPast(date)?'Indisponível':blocked?'Bloqueado':full?'Lotado':day?.left===1?'1 vaga livre':day?.left!=null?day.left+' vagas livres':'Disponível';
                   const isDateSelected = isSelected(date);
                   const isDateToday = isToday(date);
                   return (
                     <button
                       key={idx}
                       disabled={isDatePast}
+                      title={label}
+                      aria-label={date.toLocaleDateString('pt-BR')+' '+label}
                       aria-pressed={isDateSelected}
                       onClick={() => handleDateSelect(date)}
-                      className={`h-12 sm:h-14 rounded-md flex items-center justify-center text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${isDatePast ? 'bg-slate-50 text-slate-300' : isDateSelected ? 'bg-teal-700 text-white border-4 border-orange-500' : 'bg-teal-500/80 text-white hover:bg-teal-600 hover:ring-2 hover:ring-orange-500'} ${isDateToday && !isDateSelected ? 'border-2 border-blue-400' : ''}`}
+                      className={`h-12 sm:h-14 rounded-md flex items-center justify-center text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${blocked ? 'bg-red-50 text-red-800' : full ? 'bg-amber-100 text-amber-900' : isDatePast ? 'bg-slate-50 text-slate-300' : isDateSelected ? 'bg-teal-700 text-white border-4 border-orange-500' : 'bg-teal-500/80 text-white hover:bg-teal-600 hover:ring-2 hover:ring-orange-500'} ${isDateToday && !isDateSelected ? 'border-2 border-blue-400' : ''}`}
                     >
-                      {date.getDate()}
+                      <span>{date.getDate()}
+                        {!isPast(date) && day?.left!=null && <span className="block text-[10px] leading-3">{blocked?'×':full?'0':day.left}</span>}
+                      </span>
                     </button>
                   );
                 })}
               </div>
 
               <div className="mt-12">
-                <button disabled={!formData.date} onClick={handleNext} className="w-full bg-orange-500 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-orange-600 shadow-lg disabled:opacity-50 transition-all">
+                {calendar.failed ? <button className="mb-4 text-red-700" onClick={calendar.refresh}>Erro ao consultar vagas. Tentar novamente</button> :
+                  <p className="text-sm mb-3 text-slate-600">{!calendar.ready?'Consultando disponibilidade…':selected?.left!=null?selected.blocked?'Data bloqueada':selected.left===1?'1 vaga disponível':selected.left+' vagas disponíveis':calendar.days.some(d=>d.left!==null)?'O número abaixo do dia indica as vagas restantes.':'Escolha a data da sua visita.'}</p>}
+                <button disabled={!formData.date || !available} onClick={handleNext} className="w-full bg-orange-500 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-orange-600 shadow-lg disabled:opacity-50 transition-all">
                   Prosseguir
                 </button>
               </div>
@@ -224,6 +224,8 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
                 <p className="text-xl font-bold text-slate-800">{formData.date.split('-').reverse().join('/')}</p>
               </div>
 
+              {selected?.left!=null && <p className="mb-4 text-teal-800 font-semibold">{selected.blocked?'Data bloqueada':selected.left===1?'1 vaga disponível':selected.left+' vagas disponíveis'}</p>}
+              {!enough && <p role="alert" className="text-red-700 mb-4">{calendar.failed?'Falha ao consultar vagas. Volte e tente novamente.':'Reduza os ingressos ou escolha outra data.'}</p>}
               <div className="space-y-10">
                 {/* Ingresso Adulto */}
                 <div className="flex items-start justify-between">
@@ -235,7 +237,7 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
                   <div className="flex items-center space-x-4 bg-slate-50 p-2 rounded-xl">
                     <button onClick={() => handleQuantity('adult', -1)} className="p-1 rounded-full bg-white border border-slate-200 text-slate-400 hover:text-teal-500"><Minus className="w-4 h-4" /></button>
                     <span className="font-bold w-4 text-center">{quantities.adult}</span>
-                    <button onClick={() => handleQuantity('adult', 1)} className="p-1 rounded-full bg-white border border-slate-200 text-slate-400 hover:text-teal-500"><Plus className="w-4 h-4" /></button>
+                    <button disabled={quantities.adult>=available} aria-label="Adicionar adulto" onClick={() => handleQuantity('adult', 1)} className="p-1 rounded-full bg-white border border-slate-200 text-slate-400 hover:text-teal-500"><Plus className="w-4 h-4" /></button>
                   </div>
                 </div>
 
@@ -266,7 +268,7 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
                   : error && <p role="alert" className="mb-4 text-red-700">{error}</p>}
                 <div className="flex gap-4">
                   <button disabled={busy} onClick={handleBack} className="flex-1 border border-slate-200 py-4 rounded-xl font-bold uppercase text-slate-400 hover:bg-slate-50">Voltar</button>
-                  <button disabled={busy || !quantities.adult || Math.round(totalPrice * 100) < 100} onClick={handleCompletePayment} className="flex-[2] bg-orange-500 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-orange-600 shadow-lg disabled:opacity-50">
+                  <button disabled={busy || !enough || !quantities.adult || Math.round(totalPrice * 100) < 100} onClick={handleCompletePayment} className="flex-[2] bg-orange-500 text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-orange-600 shadow-lg disabled:opacity-50">
                     {busy ? 'Abrindo…' : 'Pagar agora'}
                   </button>
                 </div>
