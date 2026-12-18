@@ -1,3 +1,5 @@
+import {bookingModel} from './finance.mjs';
+import AdminNav from './components/AdminNav';
 import {supabase, profile, settingPassword} from './auth';
 
 import React, { useState, createContext, useContext, useEffect } from 'react';
@@ -23,6 +25,9 @@ interface AppContextType {
   bookings: Booking[];
   currentUser: User | null;
   setClubs: React.Dispatch<React.SetStateAction<Club[]>>;
+  refresh: () => void;
+  lastSync: number;
+  loading: boolean;
   authReady: boolean;
   authError: string;
 }
@@ -38,10 +43,14 @@ export const useApp = () => {
 const App: React.FC = () => {
   const [clubs, setClubs] = useState<Club[]>(supabase ? [] : INITIAL_CLUBS);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [loadedFor,setLoadedFor] = useState('');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady,setAuthReady] = useState(!supabase);
   const [authError,setAuthError] = useState('');
   const [catalogReady,setCatalogReady] = useState(!supabase);
+  const [lastSync,setLastSync] = useState(0);
+  const [loading,setLoading] = useState(true);
+  const [version,refresh] = React.useReducer(n=>n+1,0);
   const [dataError,setDataError] = useState('');
   const [recovering,setRecovering] = useState(settingPassword);
 
@@ -52,7 +61,7 @@ const App: React.FC = () => {
       const version = ++generation;
       if (event==='PASSWORD_RECOVERY') setRecovering(true);
       if (!session) {
-        setCurrentUser(null); setBookings([]); setAuthReady(true); setRecovering(false);
+        setCurrentUser(null); setBookings([]); setLastSync(0); setAuthReady(true); setRecovering(false);
         setAuthError('');
         return;
       }
@@ -62,7 +71,6 @@ const App: React.FC = () => {
         try {
           const user = await profile(session.user.id,session.user.email || '');
           if (generation!==version) return;
-          setBookings([]);
           setCurrentUser(user);
           setAuthError(user ? '' : 'Esta conta ainda não tem acesso a um clube.');
         } catch {
@@ -77,7 +85,11 @@ const App: React.FC = () => {
 
   useEffect(()=>{
     let active=true;
-    async function refresh() {
+    let pending=false;
+    async function reload() {
+      if(pending) return;
+      pending=true;
+      if(currentUser) setLoading(true);
       try {
         if (!supabase) {
           const res=await fetch('/api/infinitepay/prices');
@@ -93,34 +105,35 @@ const App: React.FC = () => {
           const rows:any[]=[];
           for(let offset=0;;offset+=500){
             const page=await supabase.from('bookings')
-              .select('id,club,amount,details,paid_at,expires,created_at')
+              .select('id,club,amount,details,paid_at,expires,created_at,revision,visit_date,internal_note,changes')
               .order('created_at').order('id').range(offset,offset+499);
             if(page.error) throw page.error;
             rows.push(...page.data);
             if(page.data.length<500) break;
           }
           if(!active) return;
-          setBookings(rows.filter(b=>b.paid_at || b.expires>Date.now()).map(b=>({
-            id:b.id,clubId:b.club,clubName:catalog.data.find(c=>c.id===b.club)?.name || 'Clube arquivado',
-            date:b.details.date,userName:b.id.slice(0,8),userEmail:'',
-            timeSlot:b.details.quantities.adult+' adulto(s) • '+b.details.quantities.moto+' moto(s)',
-            totalPrice:b.amount/100,status:b.paid_at?'paid':'pending'
-          })));
+          setBookings(rows.map(row=>bookingModel(row,catalog.data)));
+          setLoadedFor(currentUser.id);
+          setLastSync(Date.now());
         }
         setDataError('');
       } catch {if(active) setDataError('Falha ao atualizar os dados. Recarregue a página.')}
+      finally {pending=false;if(active)setLoading(false);}
     }
-    refresh();
-    window.addEventListener('focus',refresh);
-    return ()=>{active=false;window.removeEventListener('focus',refresh)};
-  },[currentUser]);
+    reload();
+    const timer=currentUser ? window.setInterval(()=>{if(!document.hidden)reload()},60000) : undefined;
+    window.addEventListener('focus',reload);
+    return ()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',reload)};
+  },[currentUser,version]);
 
   return (
     <AppContext.Provider value={{
-      clubs, bookings, currentUser, setClubs, authReady, authError
+      clubs, bookings:currentUser && currentUser.id===loadedFor ? bookings.filter(b=>currentUser.role==='admin'||currentUser.managedClubId===b.clubId) : [],
+      currentUser, setClubs, authReady, authError, lastSync:currentUser?.id===loadedFor ? lastSync : 0, loading, refresh
     }}>
       <div className="flex flex-col min-h-screen">
         <Navbar />
+        {currentUser && !recovering && <AdminNav/>}
         {dataError && <p role="alert" className="p-4 text-center text-red-700">{dataError}</p>}
         <main className="flex-grow">
           {recovering ? <AdminLogin recovery onDone={()=>{setRecovering(false);location.hash='/admin/login'}}/> : <Routes>

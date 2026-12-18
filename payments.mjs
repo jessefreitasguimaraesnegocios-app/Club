@@ -195,7 +195,7 @@ export function payments(env, request = fetch, fallback) {
     }
     const saved = await store.find(id)
     if (webhook && saved.txn) return res.json({success:true})
-    if (saved.txn) return res.json({status:'paid',id,clubId:saved.club,date:JSON.parse(saved.details).date,amount:saved.amount})
+    if (saved.txn) return res.json({status:'paid',id,clubId:saved.club,date:saved.visit_date || JSON.parse(saved.details).date,amount:saved.amount})
     res.status(webhook ? 503 : 200).json({status:Date.now()>saved.expires?'expired':'pending'})
   })
   api.use((err,req,res,next) => {

@@ -1,0 +1,53 @@
+.admin-width{width:min(1160px,92%);margin:auto}
+.admin-strip{background:#113c3c;color:#d5edeb}
+.admin-strip a{padding:16px 0;border-bottom:3px solid transparent;font-size:14px;font-weight:600}
+.admin-strip a.active{border-color:#ff974c;color:white}
+.admin-strip button,.management button{cursor:pointer}
+.management{padding:36px 0 64px;color:#193737;font-size:15px}
+.management h1{font:700 clamp(2rem,4vw,2.65rem) 'Playfair Display',serif;letter-spacing:-.03em}
+.management h2{font-size:19px;letter-spacing:-.03em;font-weight:700}
+.admin-heading,.action-band{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:24px}
+.management :is(input,select,textarea){background:white;border:1px solid #cddbd8;border-radius:10px;padding:10px 14px;font-size:14px;max-width:100%;min-height:44px;font-weight:400}
+.management label{font-size:13px;font-weight:600;min-width:0}
+.management :focus-visible,.admin-strip :focus-visible{outline:3px solid #ed8c44;outline-offset:2px}
+.summary-strip{display:grid;grid-template-columns:repeat(4,1fr);padding:25px 0;border-block:1px solid #cddbd8;gap:20px}
+.summary-strip>div+div{border-left:1px solid #cddbd8;padding-left:24px}
+.summary-strip span,.management small,.explanation{color:#536c6d;font-size:13px}
+.summary-strip strong{display:block;letter-spacing:-.045em;font-variant-numeric:tabular-nums;font-size:clamp(24px,2.6vw,36px);overflow-wrap:anywhere}
+.summary-strip>div:first-child strong{color:#00796d}
+.explanation{margin:12px 0 24px}
+.chart-grid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:20px}
+.sheet{border:1px solid #dae5e2;border-radius:18px;padding:24px;background:white;min-width:0}
+.daily-bars{display:flex;height:184px;margin-top:18px;background:repeating-linear-gradient(#e5ecea 0px,#e5ecea 1px,transparent 1px,transparent 25%)}
+.daily-bars button{flex:1;min-width:0;display:flex;align-items:flex-end;justify-content:center}
+.daily-bars button:hover,.daily-bars button[aria-pressed=true]{background:#f7f5ee}
+.daily-bars span{width:74%;max-width:62px;border-radius:4px 4px 0 0}
+.action-band{padding:16px 22px;border-radius:14px;background:#def2ee;color:#105b54;margin:18px 0;font-size:14px;font-weight:600}
+.action-band a{display:flex;align-items:center;gap:9px}
+.action-band a:hover{text-decoration:underline}
+.booking-row{display:grid;width:100%;grid-template-columns:1.4fr 1fr .55fr .55fr 18px;gap:12px;text-align:left;align-items:center;padding:16px 4px;border-top:1px solid #e0eae8;font-size:14px}
+.booking-row:hover{background:#f6faf9}
+.booking-row>b{text-align:right}
+.state{font-size:12px;font-weight:600;border-radius:20px;padding:4px 10px;width:max-content}
+.state.paid{color:#086448;background:#d9f6e9}
+.state.pending{color:#86420e;background:#ffefd6}
+.state.expired{color:#506165;background:#ecf0f2}
+.booking-dialog{margin:auto;padding:26px;border-radius:20px;width:min(490px,94vw);max-height:90dvh;color:#193737}
+.booking-dialog::backdrop{background:#0f282b80}
+.management button:disabled{cursor:default}
+@media(max-width:760px){
+ .chart-grid{grid-template-columns:1fr}
+ .summary-strip{grid-template-columns:1fr 1fr}
+ .summary-strip>div+div{padding-left:0;border:0}
+ .management{padding-top:22px}
+ .sheet{padding:16px}
+ .booking-row{grid-template-columns:1fr auto;gap:8px;font-size:13px}
+ .booking-row>span:first-child{grid-column:1;grid-row:1}
+ .booking-row>span:nth-child(2){grid-column:1;grid-row:2}
+ .booking-row .state{grid-column:2;grid-row:1;justify-self:end}
+ .booking-row>svg{display:none}
+ .booking-row small{font-size:12px}
+ .admin-strip a{font-size:13px}
+ .admin-heading>div{min-width:0}
+ .action-band{padding:14px;font-size:13px}
+}

@@ -18,6 +18,7 @@ test('RLS: visitante, gestor, administrador e revogação',async t=>{
     grant usage on schema auth to authenticated;
   `)
   await pg.exec(await readFile('supabase/migrations/20261218174238_club_auth.sql','utf8'))
+  await pg.exec(await readFile('supabase/migrations/20261218183117_reservation_management.sql','utf8'))
   const manager='00000000-0000-4000-8000-000000000001'
   const admin='00000000-0000-4000-8000-000000000002'
   await pg.exec(`
@@ -27,7 +28,8 @@ test('RLS: visitante, gestor, administrador e revogação',async t=>{
     update clubs set active=false where id='3';
     insert into staff values ('${manager}','club_admin','1'),('${admin}','admin',null);
     insert into bookings(id,club,details,amount,expires,handle)
-      select gen_random_uuid(),id,'{}',100,100000,'lojista' from clubs;
+      select gen_random_uuid(),id,'{"date":"2026-01-01"}',100,100000,'lojista' from clubs;
+    update bookings set paid_at=100,txn='sale-'||club where club in ('1','2');
     set role anon;
   `)
   const count=async table=>(await pg.query('select count(id)::int as n from '+table)).rows[0].n
@@ -36,12 +38,19 @@ test('RLS: visitante, gestor, administrador e revogação',async t=>{
   await pg.exec(`set role authenticated; set test.uid='${manager}'`)
   assert.equal(await count('bookings'),1)
   assert.equal((await pg.query('select club from bookings')).rows[0].club,'1')
+  const update = await pg.query("update bookings set visit_date='2099-01-02',internal_note='teste' where revision=0 returning revision,changes")
+  assert.equal(update.rows.length,1)
+  assert.equal(update.rows[0].changes[0].from,'2026-01-01')
+  assert.equal(update.rows[0].changes[0].to,'2099-01-02')
+  assert.equal((await pg.query("update bookings set internal_note='old' where revision=0 returning id")).rows.length,0)
+  await assert.rejects(pg.query("update bookings set visit_date='2000-01-01'"),/nova visita/)
   for(const query of ['select receipt_hash from bookings','select handle from receivers',
     "update staff set role='admin'",'delete from clubs','update bookings set amount=1']){
     await assert.rejects(pg.query(query),/permission denied/)
   }
   await pg.exec(`set test.uid='${admin}'`)
   assert.equal(await count('bookings'),3)
+  assert.equal((await pg.query("update bookings set internal_note='admin' returning id")).rows.length,2)
   await pg.exec(`reset role;delete from staff where user_id='${manager}';set role authenticated;set test.uid='${manager}'`)
   assert.equal(await count('bookings'),0)
 })

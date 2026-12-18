@@ -12,6 +12,9 @@ export default defineConfig(({ mode }) => {
         host: '127.0.0.1',
         fs: { deny: ['.env', '.env.*', '*.sqlite*', '*.{crt,pem}', '**/.git/**'] },
       },
+      build: {
+        rollupOptions: { output: { manualChunks: { supabase: ['@supabase/supabase-js'] } } }
+      },
       plugins: [react(), {
         name: 'payments',
         configureServer(server) {

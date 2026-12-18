@@ -24,12 +24,16 @@ export interface Booking {
   id: string;
   clubId: string;
   clubName: string;
-  userName: string;
-  userEmail: string;
   date: string;
-  timeSlot: string;
-  status: 'pending' | 'approved' | 'rejected' | 'paid';
-  totalPrice: number;
+  originalDate: string;
+  paidAt: number | null;
+  createdAt: string;
+  quantities: ClubPrices;
+  amount: number;
+  status: 'paid' | 'pending' | 'expired';
+  revision: number;
+  note: string;
+  changes: {at:string;from:string;to:string;noteChanged:boolean}[];
 }
 
 export interface User {
