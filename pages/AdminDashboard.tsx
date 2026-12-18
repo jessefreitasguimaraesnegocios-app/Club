@@ -22,7 +22,7 @@ const AdminDashboard: React.FC = () => {
     { label: isClubAdmin ? 'Meu Clube' : 'Total de Clubes', value: filteredClubs.length, icon: Home, color: 'text-blue-600', bg: 'bg-blue-100' },
     { label: 'Reservas Pendentes', value: filteredBookings.filter(b => b.status === 'pending').length, icon: Bell, color: 'text-amber-600', bg: 'bg-amber-100' },
     { label: 'Total Reservas', value: filteredBookings.length, icon: Calendar, color: 'text-teal-600', bg: 'bg-teal-100' },
-    { label: 'Faturamento', value: `R$ ${filteredBookings.reduce((acc, b) => acc + b.totalPrice, 0).toLocaleString()}`, icon: DollarSign, color: 'text-green-600', bg: 'bg-green-100' },
+    { label: 'Faturamento', value: `R$ ${filteredBookings.filter(b=>b.status==='paid').reduce((acc, b) => acc + b.totalPrice, 0).toLocaleString()}`, icon: DollarSign, color: 'text-green-600', bg: 'bg-green-100' },
   ];
 
   return (
@@ -72,7 +72,7 @@ const AdminDashboard: React.FC = () => {
             <table className="w-full text-left">
               <thead>
                 <tr className="bg-slate-50 text-slate-500 text-xs font-bold uppercase tracking-wider">
-                  <th className="px-6 py-4">Cliente</th>
+                  <th className="px-6 py-4">Código</th>
                   <th className="px-6 py-4">Data</th>
                   <th className="px-6 py-4">Status</th>
                   <th className="px-6 py-4 text-right">Valor</th>

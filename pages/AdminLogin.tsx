@@ -1,46 +1,39 @@
 
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useApp } from '../App';
+import {supabase} from '../auth';
 import { ShieldCheck, Mail, Lock, AlertCircle } from 'lucide-react';
 
-const AdminLogin: React.FC = () => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const { clubs, setCurrentUser } = useApp();
-  const navigate = useNavigate();
-
-  const handleLogin = (e: React.FormEvent) => {
+const AdminLogin = ({recovery=false,onDone}:{recovery?:boolean,onDone?:()=>void}) => {
+  const context=useApp();
+  const [email,setEmail]=useState('');
+  const [password,setPassword]=useState('');
+  const [error,setError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [forgot,setForgot]=useState(false);
+  if(!recovery && context.currentUser) return <Navigate replace to="/admin/dashboard"/>;
+  const handleLogin=async(e:React.FormEvent)=>{
     e.preventDefault();
-    setError('');
-
-    // Check for Platform Admin (Super Admin)
-    if (email === 'admin@sistema.com' && password === 'admin') {
-      setCurrentUser({
-        id: 'platform-admin',
-        name: 'Administrador Global',
-        email: email,
-        role: 'admin'
-      });
-      navigate('/admin/dashboard');
-      return;
-    }
-
-    // Check for Specific Club Admin
-    const club = clubs.find(c => c.ownerEmail === email && c.ownerPassword === password);
-    if (club) {
-      setCurrentUser({
-        id: `admin-${club.id}`,
-        name: `Gestor ${club.name}`,
-        email: email,
-        role: 'club_admin',
-        managedClubId: club.id
-      });
-      navigate('/admin/dashboard');
-    } else {
-      setError('Credenciais inválidas. Verifique seu e-mail e senha.');
-    }
+    if(!supabase || busy) return;
+    setBusy(true);setError('');setNotice('');
+    try {
+      if(recovery){
+        const result=await supabase.auth.updateUser({password});
+        if(result.error) throw result.error;
+        onDone?.();
+      } else if(forgot){
+        const result=await supabase.auth.resetPasswordForEmail(email.trim(),{redirectTo:location.origin+'/'});
+        if(result.error) throw result.error;
+        setNotice('Se a conta estiver cadastrada, confira o link enviado por e-mail.');
+      } else {
+        const result=await supabase.auth.signInWithPassword({email:email.trim(),password});
+        if(result.error) throw result.error;
+      }
+    } catch {
+      setError(recovery?'Link inválido ou senha recusada. Solicite outro link e use pelo menos 12 caracteres.':forgot?'Não foi possível solicitar o link. Tente novamente mais tarde.':'Confira o e-mail e a senha e tente novamente.');
+    } finally { setBusy(false); }
   };
 
   return (
@@ -50,11 +43,14 @@ const AdminLogin: React.FC = () => {
            <div className="inline-flex items-center justify-center w-16 h-16 bg-teal-100 text-teal-600 rounded-2xl mb-4">
              <ShieldCheck className="w-8 h-8" />
            </div>
-           <h1 className="text-3xl font-serif font-bold text-slate-900">Acesso Administrativo</h1>
-           <p className="text-slate-500 mt-2">Gerencie as configurações e reservas do seu clube.</p>
+           <h1 className="text-3xl font-serif font-bold text-slate-900">{recovery?'Crie uma nova senha':forgot?'Recuperar senha':'Acesso administrativo'}</h1>
+           <p className="text-slate-500 mt-2">{recovery?'Escolha uma senha com pelo menos 12 caracteres.':'Gerencie as configurações e reservas do seu clube.'}</p>
         </div>
 
         <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
+          {!supabase && <p role="alert">Acesso aguardando configuração do Supabase.</p>}
+          {notice && <p role="status" className="mb-4 text-teal-700">{notice}</p>}
+          {!recovery && context.authError && <p role="alert">{context.authError} <button className="underline" onClick={()=>supabase?.auth.signOut()}>Sair</button></p>}
           {error && (
             <div className="mb-6 p-4 bg-red-50 text-red-600 rounded-xl flex items-center text-sm font-medium">
               <AlertCircle className="w-4 h-4 mr-2" />
@@ -63,13 +59,13 @@ const AdminLogin: React.FC = () => {
           )}
           
           <form onSubmit={handleLogin} className="space-y-6">
-            <div>
+            <div hidden={recovery}>
               <label className="block text-sm font-medium text-slate-700 mb-2">E-mail</label>
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                 <input 
                   type="email" 
-                  required
+                  required={!recovery}
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none"
@@ -77,13 +73,13 @@ const AdminLogin: React.FC = () => {
                 />
               </div>
             </div>
-            <div>
+            <div hidden={forgot}>
               <label className="block text-sm font-medium text-slate-700 mb-2">Senha</label>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                 <input 
                   type="password" 
-                  required
+                  required={!forgot} minLength={recovery?12:1}
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none"
@@ -92,17 +88,14 @@ const AdminLogin: React.FC = () => {
               </div>
             </div>
             <button 
-              type="submit"
+              type="submit" disabled={busy || !supabase}
               className="w-full bg-teal-600 text-white py-3 rounded-xl font-bold hover:bg-teal-700 transition-colors shadow-lg shadow-teal-100"
             >
-              Entrar no Painel
+              {busy?'Aguarde…':recovery?'Salvar nova senha':forgot?'Enviar link':'Entrar no painel'}
             </button>
           </form>
           
-          <div className="mt-8 pt-8 border-t border-slate-100 text-center text-xs text-slate-400 space-y-2">
-            <p>Admin Global: admin@sistema.com / admin</p>
-            <p>Admin Club: admin@oasis.com / 123</p>
-          </div>
+          {!recovery && <button className="mt-5 text-teal-700" onClick={()=>{setForgot(!forgot);setError('');setNotice('');setPassword('')}}>{forgot?'Voltar ao login':'Esqueci minha senha'}</button>}
         </div>
       </div>
     </div>

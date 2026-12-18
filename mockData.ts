@@ -1,6 +1,6 @@
 import { prices } from './prices.mjs';
 
-import { Club, Booking } from './types';
+import type { Club } from './types';
 
 export const INITIAL_CLUBS: Club[] = [
   {
@@ -10,12 +10,9 @@ export const INITIAL_CLUBS: Club[] = [
     location: 'Sabará, MG - Rodovia BR-262',
     contact: '(31) 98888-7777',
     hours: '09:00 - 19:00',
-    pricing: 150.00,
     prices: { ...prices['1'] },
     imageUrl: 'https://images.unsplash.com/photo-1576013551627-0cc20b96c2a7?auto=format&fit=crop&q=80&w=1200',
     amenities: ['Piscina Infinita', 'Bar Molhado', 'DJ Residente', 'Área VIP', 'Estacionamento'],
-    ownerEmail: 'admin@oasis.com',
-    ownerPassword: '123'
   },
   {
     id: '2',
@@ -24,36 +21,8 @@ export const INITIAL_CLUBS: Club[] = [
     location: 'Nova Lima, MG - Condomínio Alpha',
     contact: '(31) 97777-6666',
     hours: '08:00 - 18:00',
-    pricing: 120.00,
     prices: { ...prices['2'] },
     imageUrl: 'https://images.unsplash.com/photo-1540541338287-41700207dee6?auto=format&fit=crop&q=80&w=1200',
     amenities: ['Sauna', 'Quadras de Tênis', 'Restaurante Gourmet', 'Kids Club'],
-    ownerEmail: 'admin@reserva.com',
-    ownerPassword: '123'
-  }
-];
-
-export const INITIAL_BOOKINGS: Booking[] = [
-  {
-    id: 'b1',
-    clubId: '1',
-    clubName: 'Oasis Sabará Beach Club',
-    userName: 'João Silva',
-    userEmail: 'joao@email.com',
-    date: '2024-06-15',
-    timeSlot: 'Day Use',
-    status: 'approved',
-    totalPrice: 150.00
-  },
-  {
-    id: 'b2',
-    clubId: '2',
-    clubName: 'Reserva das Águas',
-    userName: 'Maria Souza',
-    userEmail: 'maria@email.com',
-    date: '2024-06-16',
-    timeSlot: 'Day Use',
-    status: 'pending',
-    totalPrice: 120.00
   }
 ];

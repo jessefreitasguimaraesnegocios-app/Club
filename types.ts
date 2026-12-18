@@ -14,13 +14,10 @@ export interface Club {
   location: string;
   contact: string;
   hours: string;
-  pricing: number; // Keep for backward compatibility or legacy display
   prices: ClubPrices;
   imageUrl: string;
   videoUrl?: string;
   amenities: string[];
-  ownerEmail: string;
-  ownerPassword: string;
 }
 
 export interface Booking {

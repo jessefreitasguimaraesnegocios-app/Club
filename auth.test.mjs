@@ -1,0 +1,71 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {PGlite} from '@electric-sql/pglite'
+import express from 'express'
+import {payments} from './payments.mjs'
+
+test('RLS: visitante, gestor, administrador e revogação',async t=>{
+  const pg = new PGlite()
+  t.after(()=>pg.close())
+  await pg.exec(`
+    create role anon; create role authenticated; create role service_role bypassrls;
+    create schema auth;
+    create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$
+      select current_setting('test.uid',true)::uuid
+    $$;
+    grant usage on schema auth to authenticated;
+  `)
+  await pg.exec(await readFile('supabase/migrations/20261218174238_club_auth.sql','utf8'))
+  const manager='00000000-0000-4000-8000-000000000001'
+  const admin='00000000-0000-4000-8000-000000000002'
+  await pg.exec(`
+    insert into auth.users values('${manager}'),('${admin}');
+    insert into clubs(id,name,prices) select n::text, 'Teste '||n,
+      '{"adult":1,"moto":1,"car":2,"childSmall":0,"childLarge":1}' from generate_series(1,3) n;
+    update clubs set active=false where id='3';
+    insert into staff values ('${manager}','club_admin','1'),('${admin}','admin',null);
+    insert into bookings(id,club,details,amount,expires,handle)
+      select gen_random_uuid(),id,'{}',100,100000,'lojista' from clubs;
+    set role anon;
+  `)
+  const count=async table=>(await pg.query('select count(id)::int as n from '+table)).rows[0].n
+  assert.equal(await count('clubs'),2)
+  await assert.rejects(pg.query('select id from bookings'),/permission denied/)
+  await pg.exec(`set role authenticated; set test.uid='${manager}'`)
+  assert.equal(await count('bookings'),1)
+  assert.equal((await pg.query('select club from bookings')).rows[0].club,'1')
+  for(const query of ['select receipt_hash from bookings','select handle from receivers',
+    "update staff set role='admin'",'delete from clubs','update bookings set amount=1']){
+    await assert.rejects(pg.query(query),/permission denied/)
+  }
+  await pg.exec(`set test.uid='${admin}'`)
+  assert.equal(await count('bookings'),3)
+  await pg.exec(`reset role;delete from staff where user_id='${manager}';set role authenticated;set test.uid='${manager}'`)
+  assert.equal(await count('bookings'),0)
+})
+
+test('API confere o vínculo antes de autorizar qualquer gravação',async t=>{
+  const store={
+    identity:async token=>token==='gestor'?{role:'club_admin',club_id:'1'}:null,
+    saveClub:async(id,data)=>({id,...data}),
+    catalog:async()=>({adult:1}), receiver:async()=> 'teste'
+  }
+  const server=express().use(payments({},fetch,store)).listen(0,'127.0.0.1')
+  t.after(()=>server.close())
+  await new Promise(resolve=>server.once('listening',resolve))
+  const call=(path,body,token='gestor')=>fetch('http://127.0.0.1:'+server.address().port+'/'+path,
+    {method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)})
+  for(const path of ['prices','bookings','receiver']){
+    assert.equal((await call(path,{clubId:'2'})).status,403)
+    assert.equal((await call(path,{clubId:'1'},'desconhecido')).status,403)
+  }
+  assert.equal((await call('receiver',{clubId:'1'})).status,200)
+  assert.equal((await call('clubs',{id:'1',archive:true})).status,403)
+  assert.equal((await call('clubs',{id:'2'})).status,403)
+  assert.equal((await call('clubs',{})).status,403)
+  const saved=await call('clubs',{id:'1',club:{name:'Clube',role:'admin',prices:{adult:1,car:1,moto:1,childSmall:0,childLarge:1}}})
+  assert.equal(saved.status,200)
+  assert.equal((await saved.json()).role,undefined)
+})

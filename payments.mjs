@@ -2,6 +2,7 @@ import express from 'express'
 import { DatabaseSync } from 'node:sqlite'
 import { timingSafeEqual, createHash, randomBytes } from 'node:crypto'
 
+import { configuredStore } from './supabase-store.mjs'
 import { prices } from './prices.mjs'
 
 const validText = x => typeof x === 'string' && x.trim() && x.length <= 200
@@ -14,13 +15,15 @@ function ownsOrder(req,row) {
 const nowBR = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Sao_Paulo'}).format(new Date())
 
 async function quote({clubId, quantities, date}, catalog) {
-  if (!Object.hasOwn(prices, clubId) || typeof clubId !== 'string' ||
+  if (typeof clubId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(clubId) ||
       !validText(date) || !/^\d{4}-\d\d-\d\d$/.test(date) || date < nowBR() ||
       !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date ||
       !quantities || !quantities.adult || quantities.car || quantities.childLarge || quantities.childSmall ||
-      Object.keys(quantities).length !== Object.keys(prices[clubId]).length) return 0
+      Object.keys(quantities).length !== 5) return 0
+  const rates = await catalog(clubId)
+  if (!rates) return 0
   let cents = 0
-  for (const [item, value] of Object.entries(await catalog(clubId))) {
+  for (const [item, value] of Object.entries(rates)) {
     const n = quantities[item]
     if (!Number.isInteger(n) || n < 0 || n > 99) return 0
     cents += n * Math.round(value * 100)
@@ -59,7 +62,8 @@ function localStore(env) {
   }
 }
 
-export function payments(env, request = fetch, store = localStore(env)) {
+export function payments(env, request = fetch, fallback) {
+  const store = configuredStore(env,fallback) ?? localStore(env)
   const api = express.Router()
   const site = URL.canParse(env.PUBLIC_URL) ? new URL(env.PUBLIC_URL) : null
   const origin = site?.protocol === 'https:' && site.href === site.origin+'/' &&
@@ -78,7 +82,22 @@ export function payments(env, request = fetch, store = localStore(env)) {
     return response.json()
   }
   api.use(express.json({limit:'16kb'}))
-  const catalog = async id => (await store.catalog(id)) ?? prices[id]
+  const catalog = async id => store.identity ? store.catalog(id) : Object.hasOwn(prices,id) ? (await store.catalog(id) ?? prices[id]) : null
+  const validRates = values => values && values.adult > 0 && Object.keys(values).length === 5 &&
+    Object.keys(prices['1']).every(k => Number.isFinite(values[k]) && values[k]>=0 && values[k]<=1000000 && Math.round(values[k]*100)/100===values[k])
+  const bearer = req => req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
+  api.post('/clubs', async (req,res)=>{
+    const token = bearer(req)
+    const actor = token && store.identity && await store.identity(token)
+    const {id,club,archive} = req.body || {}
+    if (!actor || (actor.role!=='admin' && (!id || actor.club_id!==id || archive))) return res.sendStatus(403)
+    if (archive && id) return res.json(await store.saveClub(id,{active:false}))
+    if (!club?.name?.trim() || !validRates(club.prices))
+      return res.status(400).json({error:'Informe o nome e preços válidos com até duas casas decimais.'})
+    const fields = ['name','location','imageUrl','contact','description','hours','prices']
+    const data = Object.fromEntries(fields.filter(k=>club[k]!==undefined).map(k=>[k,club[k]]))
+    return res.json(await store.saveClub(id,data))
+  })
   api.get('/prices', async (req,res) => {
     const entries = await Promise.all(Object.keys(prices).map(async id=>[id,await catalog(id)]))
     res.set('Cache-Control','no-store').json(Object.fromEntries(entries))
@@ -90,15 +109,22 @@ export function payments(env, request = fetch, store = localStore(env)) {
   })
   api.post(['/bookings','/receiver','/prices'], async (req,res) => {
     const club = req.body.clubId
-    if (typeof club !== 'string' || !Object.hasOwn(prices,club)) return res.sendStatus(400)
-    const name = (req.path === '/receiver' ? 'RECEIVER_TOKEN_' : 'BOOKINGS_TOKEN_')+club
-    const expected = env[name+'_HASH'] || (env[name]?.length >= 32 && digest(env[name]))
-    const token = req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
-    if (!token || !expected || expected.length !== 64 ||
-        !timingSafeEqual(Buffer.from(digest(token)),Buffer.from(expected))) return res.sendStatus(403)
+    if (typeof club !== 'string' || !/^[a-z0-9-]{1,64}$/.test(club)) return res.sendStatus(400)
+    const token = bearer(req)
+    if (!token) return res.sendStatus(403)
+    if (store.identity) {
+      const actor = await store.identity(token)
+      if (!actor || (actor.role!=='admin' && actor.club_id!==club)) return res.sendStatus(403)
+    } else {
+      const name = (req.path === '/receiver' ? 'RECEIVER_TOKEN_' : 'BOOKINGS_TOKEN_')+club
+      const expected = env[name+'_HASH'] || (env[name]?.length >= 32 && digest(env[name]))
+      if (!expected || expected.length !== 64 || !timingSafeEqual(Buffer.from(digest(token)),Buffer.from(expected)))
+        return res.sendStatus(403)
+    }
+    if (!await catalog(club)) return res.sendStatus(404)
     if (req.path === '/prices') {
       const values = req.body.prices
-      const fields = Object.keys(prices[club])
+      const fields = Object.keys(prices['1'])
       if (!values || values.adult <= 0 || fields.some(k => !Number.isFinite(values[k]) ||
           values[k] < 0 || values[k] > 1000000 || Math.round(values[k]*100)/100 !== values[k]))
         return res.status(400).json({error:'Use um preço adulto positivo e valores com até duas casas decimais.'})
@@ -122,7 +148,7 @@ export function payments(env, request = fetch, store = localStore(env)) {
     const {clubId, date, quantities, attempt} = body
     const amount = await quote(body, catalog)
     if (!amount || amount !== body.amount || typeof attempt !== 'string' ||
-        !/^[a-f0-9-]{36}$/.test(attempt)) return res.status(400).json({error:'Confira os dados, os ingressos e os preços da reserva.'})
+        !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(attempt)) return res.status(400).json({error:'Confira os dados, os ingressos e os preços da reserva.'})
     if (amount < 100) return res.status(400).json({error:'O pagamento mínimo da InfinitePay é R$ 1,00, inclusive no Pix.'})
     const handle = await store.receiver(clubId)
     if (!handle)

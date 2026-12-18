@@ -21,10 +21,16 @@ import {
 
 const BookingPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
+
   const { clubs } = useApp();
   const club = clubs.find(c => c.id === id);
 
+  if (!club) return <p className="p-8">Clube indisponível.</p>;
+  return <div key={club.id}><BookingForm club={club}/></div>;
+};
+
+const BookingForm = ({club}:{club:import('../types').Club}) => {
+  const navigate = useNavigate();
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     date: '',
@@ -38,7 +44,7 @@ const BookingPage: React.FC = () => {
     car: 0
   });
 
-  if (!club) return null;
+
 
   // Use prices from the club admin configuration
   const prices = club.prices;

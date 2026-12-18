@@ -1,3 +1,4 @@
+import {adminPost} from '../auth';
 
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../App';
@@ -39,44 +40,18 @@ const AdminClubs: React.FC = () => {
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const priceToken = React.useRef<HTMLInputElement>(null);
   useEffect(() => setSaveError(''), [showModal]);
-  const changed = editingClub && JSON.stringify(editingClub.prices) !== JSON.stringify(formData.prices);
   const handleSave = async () => {
     if (saving) return;
-    if (editingClub && changed) {
-      setSaving(true);
-      try {
-        const response = await fetch('/api/infinitepay/prices', {
-          method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+priceToken.current?.value},
-          body:JSON.stringify({clubId:editingClub.id,prices:formData.prices})
-        });
-        if (!response.ok) {
-          setSaveError(response.status === 403 ? 'Confira a chave de reservas do clube.' :
-            'Confira os valores e o cadastro do clube no servidor. Use até duas casas decimais.');
-          return;
-        }
-        await response.json();
-      } catch {
-        setSaveError('Falha ao salvar os preços. Verifique sua conexão.');
-        return;
-      } finally { setSaving(false); }
-    }
-    if (editingClub) {
-      setClubs(prev => prev.map(c => c.id === editingClub.id ? { ...editingClub, ...formData } as Club : c));
-    } else if (isPlatformAdmin) {
-      const newClub: Club = {
-        ...formData as Club,
-        id: Math.random().toString(36).substr(2, 9),
-        prices: formData.prices || initialPrices,
-        amenities: formData.amenities || ['Piscina'],
-        ownerEmail: '', // Platform admin creates it without owner initially
-        ownerPassword: '123'
-      };
-      setClubs(prev => [...prev, newClub]);
-    }
-    setShowModal(false);
-    setEditingClub(null);
+    setSaving(true);
+    try {
+      const club = await adminPost('clubs',{id:editingClub?.id,club:formData});
+      setClubs(prev=>editingClub ? prev.map(c=>c.id===club.id ? club : c) : [...prev,club]);
+      setShowModal(false);
+      setEditingClub(null);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Não foi possível salvar.');
+    } finally {setSaving(false);}
   };
 
   const handleEdit = (club: Club) => {
@@ -85,8 +60,10 @@ const AdminClubs: React.FC = () => {
     setShowModal(true);
   };
 
-  const handleDelete = (id: string) => {
-    if (confirm('Tem certeza que deseja remover este clube?')) {
+  const handleDelete = async (id: string) => {
+    if (confirm('Arquivar o clube e preservar o histórico de reservas?')) {
+      try { await adminPost('clubs',{id,archive:true}) }
+      catch { alert('Não foi possível arquivar o clube.'); return; }
       setClubs(prev => prev.filter(c => c.id !== id));
     }
   };
@@ -227,6 +204,12 @@ const AdminClubs: React.FC = () => {
                   </div>
                 </div>
 
+                <label className="block text-sm font-medium">Horários
+                  <input className="w-full p-3 border rounded-xl" value={formData.hours ?? ''} onChange={e=>setFormData({...formData,hours:e.target.value})}/>
+                </label>
+                <label className="block text-sm font-medium">Descrição
+                  <textarea className="w-full p-3 border rounded-xl" value={formData.description ?? ''} onChange={e=>setFormData({...formData,description:e.target.value})}/>
+                </label>
                 {/* Pricing Section - THE KEY PART */}
                 <div>
                   <h3 className="text-lg font-bold text-teal-600 mb-6 flex items-center">
@@ -247,13 +230,10 @@ const AdminClubs: React.FC = () => {
                       </label>
                     ))}
                   </div>
-                  {changed && <label className="block mt-4 font-medium">Chave de reservas para salvar preços
-                    <input ref={priceToken} type="password" autoComplete="off" className="block w-full p-3 border rounded-xl"/>
-                  </label>}
                 </div>
 
                 {editingClub ? <ClubReceiver clubId={editingClub.id} name={editingClub.name}/> :
-                  <p>Publique o clube no catálogo do servidor antes de configurar a InfiniteTag.</p>}
+                  <p>Salve o clube para configurar a InfiniteTag.</p>}
                 {saveError && <p role="alert" className="text-red-700">{saveError}</p>}
               </div>
 

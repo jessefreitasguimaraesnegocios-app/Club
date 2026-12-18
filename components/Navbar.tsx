@@ -1,3 +1,4 @@
+import {supabase} from '../auth';
 
 import React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
@@ -5,12 +6,13 @@ import { useApp } from '../App';
 import { LogOut, User as UserIcon, Calendar, LayoutDashboard, Home } from 'lucide-react';
 
 const Navbar: React.FC = () => {
-  const { currentUser, setCurrentUser } = useApp();
+  const { currentUser } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const handleLogout = () => {
-    setCurrentUser(null);
+  const handleLogout = async () => {
+    const result = await supabase?.auth.signOut({scope:'local'});
+    if (result?.error) {alert('Não foi possível sair. Tente novamente.');return;}
     navigate('/');
   };
 

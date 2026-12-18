@@ -1,0 +1,6 @@
+project_id = "club-reserve"
+[auth]
+site_url = "https://club-pi.vercel.app"
+additional_redirect_urls = ["https://club-pi.vercel.app/"]
+enable_signup = false
+minimum_password_length = 12

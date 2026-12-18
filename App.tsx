@@ -1,8 +1,9 @@
+import {supabase, profile, settingPassword} from './auth';
 
 import React, { useState, createContext, useContext, useEffect } from 'react';
 import { Routes, Route, Navigate, Link } from 'react-router-dom';
 import { Club, Booking, User } from './types';
-import { INITIAL_CLUBS, INITIAL_BOOKINGS } from './mockData';
+import { INITIAL_CLUBS } from './mockData';
 
 // Pages
 import Home from './pages/Home';
@@ -22,10 +23,8 @@ interface AppContextType {
   bookings: Booking[];
   currentUser: User | null;
   setClubs: React.Dispatch<React.SetStateAction<Club[]>>;
-  setBookings: React.Dispatch<React.SetStateAction<Booking[]>>;
-  setCurrentUser: React.Dispatch<React.SetStateAction<User | null>>;
-  addBooking: (booking: Booking) => void;
-  updateBookingStatus: (id: string, status: Booking['status']) => void;
+  authReady: boolean;
+  authError: string;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -37,49 +36,103 @@ export const useApp = () => {
 };
 
 const App: React.FC = () => {
-  const [clubs, setClubs] = useState<Club[]>(INITIAL_CLUBS);
-  useEffect(() => {
-    const controller = new AbortController();
-    async function refreshPrices() {
-      try {
-        const response = await fetch('/api/infinitepay/prices', {signal:controller.signal});
-        if (!response.ok) return;
-        const prices = await response.json();
-        setClubs(current => current.map(c => prices[c.id] ? {...c,prices:prices[c.id]} : c));
-      } catch { /* O servidor também confere o total antes de cobrar. */ }
-    }
-    refreshPrices();
-    window.addEventListener('focus', refreshPrices);
-    return () => {controller.abort(); window.removeEventListener('focus',refreshPrices);};
-  }, []);
-  const [bookings, setBookings] = useState<Booking[]>(INITIAL_BOOKINGS);
+  const [clubs, setClubs] = useState<Club[]>(supabase ? [] : INITIAL_CLUBS);
+  const [bookings, setBookings] = useState<Booking[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authReady,setAuthReady] = useState(!supabase);
+  const [authError,setAuthError] = useState('');
+  const [catalogReady,setCatalogReady] = useState(!supabase);
+  const [dataError,setDataError] = useState('');
+  const [recovering,setRecovering] = useState(settingPassword);
 
-  const addBooking = (booking: Booking) => {
-    setBookings(prev => [...prev, booking]);
-  };
+  useEffect(() => {
+    if (!supabase) return;
+    let generation = 0;
+    const {data} = supabase.auth.onAuthStateChange((event,session)=>{
+      const version = ++generation;
+      if (event==='PASSWORD_RECOVERY') setRecovering(true);
+      if (!session) {
+        setCurrentUser(null); setBookings([]); setAuthReady(true); setRecovering(false);
+        setAuthError('');
+        return;
+      }
+      // Complete the auth event before issuing database requests.
+      setTimeout(async ()=>{
+        if (generation!==version) return;
+        try {
+          const user = await profile(session.user.id,session.user.email || '');
+          if (generation!==version) return;
+          setBookings([]);
+          setCurrentUser(user);
+          setAuthError(user ? '' : 'Esta conta ainda não tem acesso a um clube.');
+        } catch {
+          if (generation!==version) return;
+          setCurrentUser(null);
+          setAuthError('Não foi possível verificar suas permissões.');
+        } finally { if (generation===version) setAuthReady(true); }
+      },0);
+    });
+    return ()=>{generation++;data.subscription.unsubscribe()};
+  },[]);
 
-  const updateBookingStatus = (id: string, status: Booking['status']) => {
-    setBookings(prev => prev.map(b => b.id === id ? { ...b, status } : b));
-  };
+  useEffect(()=>{
+    let active=true;
+    async function refresh() {
+      try {
+        if (!supabase) {
+          const res=await fetch('/api/infinitepay/prices');
+          const prices=await res.json();
+          if(active) setClubs(INITIAL_CLUBS.map(c=>({...c,prices:prices[c.id] || c.prices})));
+          return;
+        }
+        const catalog=await supabase.from('clubs').select('*').order('id');
+        if(catalog.error) throw catalog.error;
+        if(!active) return;
+        setClubs(catalog.data);setCatalogReady(true);
+        if(currentUser) {
+          const rows:any[]=[];
+          for(let offset=0;;offset+=500){
+            const page=await supabase.from('bookings')
+              .select('id,club,amount,details,paid_at,expires,created_at')
+              .order('created_at').order('id').range(offset,offset+499);
+            if(page.error) throw page.error;
+            rows.push(...page.data);
+            if(page.data.length<500) break;
+          }
+          if(!active) return;
+          setBookings(rows.filter(b=>b.paid_at || b.expires>Date.now()).map(b=>({
+            id:b.id,clubId:b.club,clubName:catalog.data.find(c=>c.id===b.club)?.name || 'Clube arquivado',
+            date:b.details.date,userName:b.id.slice(0,8),userEmail:'',
+            timeSlot:b.details.quantities.adult+' adulto(s) • '+b.details.quantities.moto+' moto(s)',
+            totalPrice:b.amount/100,status:b.paid_at?'paid':'pending'
+          })));
+        }
+        setDataError('');
+      } catch {if(active) setDataError('Falha ao atualizar os dados. Recarregue a página.')}
+    }
+    refresh();
+    window.addEventListener('focus',refresh);
+    return ()=>{active=false;window.removeEventListener('focus',refresh)};
+  },[currentUser]);
 
   return (
     <AppContext.Provider value={{
-      clubs, bookings, currentUser, setClubs, setBookings, setCurrentUser, addBooking, updateBookingStatus
+      clubs, bookings, currentUser, setClubs, authReady, authError
     }}>
       <div className="flex flex-col min-h-screen">
         <Navbar />
+        {dataError && <p role="alert" className="p-4 text-center text-red-700">{dataError}</p>}
         <main className="flex-grow">
-          <Routes>
+          {recovering ? <AdminLogin recovery onDone={()=>{setRecovering(false);location.hash='/admin/login'}}/> : <Routes>
             <Route path="/" element={<Home />} />
-            <Route path="/club/:id" element={<ClubDetail />} />
-            <Route path="/club/:id/book" element={<BookingPage />} />
+            <Route path="/club/:id" element={catalogReady?<ClubDetail/>:<p className="p-8">Carregando clube…</p>} />
+            <Route path="/club/:id/book" element={catalogReady?<BookingPage/>:<p className="p-8">Carregando clube…</p>} />
             <Route path="/admin/login" element={<AdminLogin />} />
             
             {/* Protected Admin Routes */}
             <Route 
               path="/admin/*" 
-              element={currentUser ? (
+              element={!authReady ? <p className="p-8">Verificando acesso…</p> : currentUser ? (
                 <Routes>
                   <Route path="dashboard" element={<AdminDashboard />} />
                   <Route path="clubs" element={<AdminClubs />} />
@@ -88,7 +141,7 @@ const App: React.FC = () => {
                 </Routes>
               ) : <Navigate to="/admin/login" replace />} 
             />
-          </Routes>
+          </Routes>}
         </main>
         <Footer />
       </div>
