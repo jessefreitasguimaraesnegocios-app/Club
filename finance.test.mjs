@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {summarize,localDay,bookingModel} from './finance.mjs'
+import {reportCsv,reportRows,summarize,localDay,bookingModel} from './finance.mjs'
 test('faturamento por data de pagamento em Brasília, sem pendências e sem somar motos aos visitantes',()=>{
   const paidAt=Date.parse('2026-12-17T01:00:00Z')
   assert.equal(localDay(paidAt),'2026-12-16')
@@ -21,4 +21,20 @@ test('reagendamento preserva data original e pagamento',()=>{
   assert.equal(b.status,'paid')
   assert.equal(b.originalDate,'2026-01-01')
   assert.equal(b.date,'2026-02-01')
+})
+
+test('cancelamento mantém o bruto, sai da lotação e aparece no CSV por período',()=>{
+  const day='2026-12-18'
+  const row=bookingModel({club:'1',details:{date:'2027-01-01',quantities:{adult:2}},amount:1200,
+    paid_at:Date.parse(day+'T14:00Z'),created_at:day+'T13:00Z',cancelled_at:day+'T15:00Z',
+    cancellation_reason:'=teste',needs_review:true},[])
+  assert.equal(row.status,'cancelled')
+  assert.equal(row.review,false)
+  const stats=summarize([row],day,day)
+  assert.equal(stats.total,1200)
+  assert.equal(stats.adults,0)
+  assert.equal(reportRows([row],'1','visit',day,day,'').length,0)
+  assert.equal(reportRows([row],'1','cancelledAt',day,day,'cancelled').length,1)
+  assert.equal(reportRows([row],'2','paidAt',day,day,'').length,0)
+  assert.match(reportCsv([row],{cancelled:'Cancelada'}),/"'=teste"/)
 })

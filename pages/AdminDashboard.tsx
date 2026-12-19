@@ -14,7 +14,7 @@ export default function AdminDashboard(){
   const end=today, start=shiftDay(today,1-period)
   const rows=bookings.filter(b=>!club||b.clubId===club)
   const stats=summarize(rows,start,end)
-  const paid=rows.filter(b=>b.status==='paid' && localDay(b.paidAt)>=start && localDay(b.paidAt)<=end)
+  const paid=rows.filter(b=>b.paidAt && localDay(b.paidAt)>=start && localDay(b.paidAt)<=end)
     .sort((a,b)=>Number(b.paidAt)-Number(a.paidAt))
   const visits=rows.filter(b=>b.date===today && b.status==='paid' && !b.review)
   const pending=rows.filter(b=>b.status==='pending')
@@ -34,9 +34,9 @@ export default function AdminDashboard(){
     </header>
     <section className="summary-strip">
       <div><span>Receita bruta</span><strong>{money(stats.total)}</strong></div>
-      <div><span>Reservas pagas</span><strong>{stats.count}</strong></div>
+      <div><span>Pagamentos recebidos</span><strong>{stats.count}</strong></div>
       <div><span>Ticket médio</span><strong>{money(stats.average)}</strong></div>
-      <div><span>Ingressos vendidos</span><strong>{stats.adults}</strong></div>
+      <div><span>Ingressos válidos</span><strong>{stats.adults}</strong></div>
     </section>
     <p className="explanation">Pagamentos de {brDate(start)} a {brDate(end)} no horário de Brasília. Valores antes de taxas e estornos.</p>
     <div className="chart-grid">

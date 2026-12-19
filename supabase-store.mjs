@@ -16,6 +16,9 @@ export function supabaseStore(env, legacy) {
   return {
     calendar:(club,start,end)=>result(db.rpc('club_calendar',{p_club:club,p_start:start,p_end:end})),
     configure:(club,slots,start,end)=>result(db.rpc('configure_capacity',{p_club:club,p_slots:slots,p_start:start,p_end:end})),
+    cancel:(id,club,user,revision,reason)=>result(db.rpc('cancel_booking',{
+      p_id:id,p_club:club,p_actor:user,p_revision:revision,p_reason:reason
+    })),
     admit:(club,code,user)=>result(db.rpc('admit_ticket',{p_club:club,p_code:code,p_actor:user})),
     gate:club=>result(db.rpc('gate_summary',{p_club:club})),
     async tickets(row) {
@@ -59,7 +62,7 @@ export function supabaseStore(env, legacy) {
     },
     async bookings(club) {
       const rows = await result(db.from('bookings').select('id,details,amount').eq('club',club)
-        .not('txn','is',null).order('paid_at',{ascending:false}))
+        .is('cancelled_at',null).not('txn','is',null).order('paid_at',{ascending:false}))
       return rows.map(decode)
     }
   }

@@ -28,6 +28,7 @@ export default function Receipt() {
           setReceipt(result);
           return;
         }
+        if (result.status === 'cancelled') return setMessage('Reserva cancelada. Não pague este link. Se já pagou, consulte o clube sobre o estorno.')
         if (result.status === 'review') return setMessage('Pagamento recebido após o vencimento. A vaga precisa de confirmação pelo clube. Guarde o código e não pague novamente.');
         if (result.status === 'expired') return setMessage('Link expirado. Se houve débito, consulte o clube antes de pagar novamente.');
         setMessage('Aguardando confirmação da InfinitePay. Não repita o pagamento.');

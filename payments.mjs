@@ -86,7 +86,7 @@ export function payments(env, request = fetch, fallback) {
   const validRates = values => values && values.adult > 0 && Object.keys(values).length === 5 &&
     Object.keys(prices['1']).every(k => Number.isFinite(values[k]) && values[k]>=0 && values[k]<=1000000 && Math.round(values[k]*100)/100===values[k])
   const bearer = req => req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
-  api.post(['/admit','/tickets','/gate'],async(req,res)=>{
+  api.post(['/cancel','/admit','/tickets','/gate'],async(req,res)=>{
     res.set('Cache-Control','private, no-store')
     const {clubId,code,order}=req.body || {}
     const token=bearer(req)
@@ -99,8 +99,14 @@ export function payments(env, request = fetch, fallback) {
       return res.json(await store.admit(clubId,code,actor.user_id))
     }
     if(typeof order!=='string' || !/^[a-f0-9-]{36}$/.test(order))return res.sendStatus(400)
+    if(req.path==='/cancel'){
+      const {revision,reason}=req.body
+      if(!Number.isInteger(revision)||typeof reason!=='string'||reason.trim().length<3||reason.length>500)return res.sendStatus(400)
+      const status=await store.cancel(order,clubId,actor.user_id,revision,reason.trim())
+      return res.json({status})
+    }
     const row=await store.find(order)
-    if(!row?.txn || row.club!==clubId || row.needs_review)return res.sendStatus(404)
+    if(!row?.txn || row.cancelled_at || row.club!==clubId || row.needs_review)return res.sendStatus(404)
     return res.json({...await store.tickets(row),date:row.visit_date||JSON.parse(row.details).date})
   })
   api.post('/calendar',async(req,res)=>{
@@ -203,7 +209,7 @@ export function payments(env, request = fetch, fallback) {
     const existing = await store.find(attempt)
     if (existing) {
       if (ownsOrder(req,existing) && existing.club === clubId && existing.handle === handle && existing.details === details && existing.amount === amount &&
-          existing.url && !existing.txn && existing.expires > Date.now()) return res.json({url:existing.url})
+          existing.url && !existing.cancelled_at && !existing.txn && existing.expires > Date.now()) return res.json({url:existing.url})
       return res.status(409).json({error:'Pedido em processamento ou encerrado. Confira sua reserva antes de tentar novamente.'})
     }
     const expires = (store.calendar || key(clubId)) ? Date.now()+600000 : Number.MAX_SAFE_INTEGER
@@ -240,6 +246,7 @@ export function payments(env, request = fetch, fallback) {
     }
     const saved = await store.find(id)
     if (webhook && saved.txn) return res.json({success:true})
+    if (!webhook && saved.cancelled_at) return res.json({status:'cancelled'})
     if (saved.txn && saved.needs_review) return res.json({status:'review'})
     if (saved.txn) return res.json({...(store.tickets ? await store.tickets(saved) : {}),status:'paid',id,clubId:saved.club,date:saved.visit_date || JSON.parse(saved.details).date,amount:saved.amount})
     res.status(webhook ? 503 : 200).json({status:Date.now()>saved.expires?'expired':'pending'})

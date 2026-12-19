@@ -31,7 +31,10 @@ export interface Booking {
   createdAt: string;
   quantities: ClubPrices;
   amount: number;
-  status: 'paid' | 'pending' | 'expired';
+  status: 'paid' | 'pending' | 'expired' | 'cancelled';
+  cancelledAt?: string;
+  cancelledBy?: string;
+  reason?: string;
   revision: number;
   note: string;
   changes: {at:string;from:string;to:string;noteChanged:boolean}[];

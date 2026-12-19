@@ -3,11 +3,11 @@ import React,{useEffect,useRef,useState} from 'react'
 import {useSearchParams} from 'react-router-dom'
 import {ChevronRight,X,Copy,Search} from 'lucide-react'
 import {useApp} from '../App'
-import {supabase} from '../auth'
+import {supabase,adminPost} from '../auth'
 import type {Booking} from '../types'
 import {localDay,brDate,money,timestamp} from '../finance.mjs'
 
-const labels={paid:'Pago',pending:'Pendente',expired:'Vencido',review:'Revisar vaga'}
+export const labels={cancelled:'Cancelada',paid:'Pago',pending:'Pendente',expired:'Vencido',review:'Revisar vaga'}
 
 export function ClubSelect({value,change}:{value:string,change:(value:string)=>void}){
   const {clubs,currentUser,bookings}=useApp()
@@ -28,10 +28,28 @@ function Details({item,close}:{item:Booking,close:()=>void}){
   const [note,setNote]=useState(item.note)
   const [feedback,setFeedback]=useState('')
   const [saving,setSaving]=useState(false)
+  const [confirming,confirm]=useState(false)
+  const [reason,describe]=useState('')
   const [revision,setRevision]=useState(item.revision)
   const [saved,setSaved]=useState({date:item.date,note:item.note})
   useEffect(()=>{const el=dialog.current!;el.showModal();return ()=>el.close()},[])
   const changed=date!==saved.date || note!==saved.note
+  async function cancel(e:React.FormEvent){
+    e.preventDefault()
+    if(saving || reason.trim().length<3)return
+    setSaving(true)
+    setFeedback('')
+    try{
+      const {status}=await adminPost('cancel',{clubId:item.clubId,order:item.id,revision,reason})
+      if(status==='cancelled'){
+        confirm(false)
+        setFeedback('Reserva cancelada. Ingressos invalidados.')
+      }else if(status==='admitted')setFeedback('Já houve entrada na portaria. O cancelamento foi bloqueado.')
+      else setFeedback('A reserva mudou ou você perdeu o acesso. Reabra a reserva para conferir.')
+      refresh()
+    }catch{setFeedback('Não foi possível confirmar o cancelamento. Atualize as reservas para conferir.')}
+    finally{setSaving(false)}
+  }
   async function save(e:React.FormEvent){
     e.preventDefault()
     if(!supabase || !changed || saving) return
@@ -67,7 +85,7 @@ function Details({item,close}:{item:Booking,close:()=>void}){
       {item.paidAt && <p className="text-sm">Pagamento em {timestamp(item.paidAt)}</p>}
     </div>
     {item.status==='paid' && !item.review && <AdminTickets keyDate={item.date} order={item.id} clubId={item.clubId}/>}
-    {item.status==='paid' && <form className="grid gap-4 mt-5" onSubmit={save}>
+    {item.status==='paid' && !confirming && <form className="grid gap-4 mt-5" onSubmit={save}>
       <label>Data da visita
         <input className="w-full mt-1" type="date" required min={date===saved.date?undefined:localDay()} value={date} onChange={e=>{setDate(e.target.value);setFeedback('')}}/>
       </label>
@@ -76,6 +94,19 @@ function Details({item,close}:{item:Booking,close:()=>void}){
       </label>
       <button className="rounded-xl bg-teal-700 text-white font-semibold p-3 disabled:opacity-50" disabled={!changed||saving}>{saving?'Salvando…':'Salvar alterações'}</button>
     </form>}
+    {item.cancelledAt ? <section className="mt-5 bg-red-50 text-red-950 p-4 rounded-xl">
+      <strong>Cancelada em {timestamp(item.cancelledAt)}</strong>
+      <p className="break-words my-2">{item.reason}</p>
+      <small className="break-all">Responsável · {item.cancelledBy}</small>
+      {item.paidAt && <p>Confira o estorno na InfinitePay.</p>}
+    </section> : confirming ? <form onSubmit={cancel} className="mt-5 grid gap-3">
+      <strong className="text-red-800">Cancelar a reserva inteira?</strong>
+      <p>Esta ação é definitiva. As vagas serão liberadas e todos os ingressos perderão a validade. O estorno deve ser feito separadamente na InfinitePay.</p>
+      {!item.paidAt && <p>Um link de pagamento já enviado ainda pode receber pagamentos. Confira o relatório de cancelamentos.</p>}
+      <label>Motivo do cancelamento<textarea className="w-full mt-1" required minLength={3} maxLength={500} value={reason} onChange={e=>describe(e.target.value)}/></label>
+      <button disabled={saving||reason.trim().length<3} className="rounded-xl bg-red-700 text-white p-3 disabled:opacity-50">Confirmar cancelamento</button>
+      <button type="button" disabled={saving} onClick={()=>{confirm(false);setFeedback('')}}>Manter reserva</button>
+    </form> : item.status!=='expired' && <button disabled={saving} className="mt-5 text-red-700 font-semibold" onClick={()=>{confirm(true);setFeedback('')}}>Cancelar reserva</button>}
     <p role="status" className="mt-3 text-sm">{feedback}</p>
     {!!item.changes.length && <div className="mt-4"><strong>Histórico</strong>
       {item.changes.slice().reverse().map((c,i)=><p key={i} className="py-2 border-b border-slate-100 text-sm">
@@ -126,13 +157,13 @@ export default function AdminBookings(){
         <label className="grow">Código ou clube<div className="relative"><Search className="absolute left-3 top-4" size={16}/>
           <input className="w-full mt-1" style={{paddingLeft:36}} type="search" value={search} placeholder="Buscar reserva" onChange={e=>setSearch(e.target.value)}/></div></label>
         <label>Data da visita<input className="block mt-1" type="date" value={date} onChange={e=>filter('date',e.target.value)}/></label>
-        <label>Pagamento<select className="block mt-1" value={status} onChange={e=>filter('status',e.target.value)}>
+        <label>Situação<select className="block mt-1" value={status} onChange={e=>filter('status',e.target.value)}>
           <option value="">Todos</option>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select></label>
         <button className="text-sm text-teal-700 py-3" onClick={()=>{setSearch('');setParams({});setLimit(30)}}>Limpar filtros</button>
       </div>
       {!lastSync ? <p className="mt-6">{loading?'Buscando reservas…':'Sem dados atualizados.'}</p> : <>
-        <p className="my-5 text-sm text-slate-500">{rows.length} registro(s) · {money(rows.reduce((n,b)=>n+(b.status==='paid'?b.amount:0),0))} em pagamentos confirmados</p>
+        <p className="my-5 text-sm text-slate-500">{rows.length} registro(s) · {money(rows.reduce((n,b)=>n+(b.paidAt?b.amount:0),0))} em pagamentos confirmados</p>
         <BookingList rows={rows.slice(0,limit)} empty="Nenhuma reserva encontrada. Confira os filtros."/>
         {rows.length>limit && <button className="pt-5 text-teal-700" onClick={()=>setLimit(limit+30)}>Mostrar mais reservas</button>}
       </>}

@@ -130,6 +130,31 @@ test('lotação, bloqueios, vencimento, confirmação tardia e reagendamento',as
   assert.deepEqual((await Promise.all([admit(code),admit(code)])).sort(),['accepted','used'])
   await assert.rejects(pg.query('update bookings set visit_date=$1 where id=$2',[next,id]),/ALREADY_ADMITTED/)
   assert.equal((await pg.query("select gate_summary('1') s")).rows[0].s.entered,1)
+  await pg.exec('reset role')
+  await pg.exec(await readFile('supabase/migrations/20261218235000_booking_cancellation.sql','utf8'))
+  await pg.exec('set role authenticated')
+  await assert.rejects(pg.query("select cancel_booking(null,'1',null,0,'teste')"),/permission denied/)
+  await pg.exec('set role service_role')
+  const cancel=async(id,club='1',revision=0)=>(await pg.query(
+    "select cancel_booking($1,$2,$3,$4,'teste') s",[id,club,actor,revision])).rows[0].s
+  assert.equal(await cancel(id),'admitted')
+  const paid=await book(1,'1',today)
+  await pg.query("update bookings set paid_at=4,txn='cancel' where id=$1",[paid])
+  const qr=(await tickets(paid))[0].code
+  assert.equal(await cancel(paid,'2'),'denied')
+  assert.equal(await cancel(paid,'1',9),'changed')
+  assert.equal(await cancel(paid),'cancelled')
+  assert.equal(await cancel(paid),'changed')
+  assert.equal(await admit(qr),'invalid')
+  assert.equal((await pg.query("select gate_summary('1') s")).rows[0].s.total,2)
+  await set(3,today)
+  const pending=await book(1,'1',today)
+  await assert.rejects(book(1,'1',today),/DAY_FULL/)
+  assert.equal(await cancel(pending),'cancelled')
+  await book(1,'1',today)
+  await pg.query("update bookings set paid_at=5,txn='after_cancel' where id=$1",[pending])
+  assert.equal((await tickets(pending)).length,0)
+
 })
 
 test('API confere o vínculo antes de autorizar qualquer gravação',async t=>{
@@ -144,7 +169,7 @@ test('API confere o vínculo antes de autorizar qualquer gravação',async t=>{
   await new Promise(resolve=>server.once('listening',resolve))
   const call=(path,body,token='gestor')=>fetch('http://127.0.0.1:'+server.address().port+'/'+path,
     {method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)})
-  for(const path of ['prices','bookings','receiver','gate','admit','tickets']){
+  for(const path of ['prices','bookings','receiver','cancel','gate','admit','tickets']){
     assert.equal((await call(path,{clubId:'2'})).status,403)
     assert.equal((await call(path,{clubId:'1'},'desconhecido')).status,403)
   }
