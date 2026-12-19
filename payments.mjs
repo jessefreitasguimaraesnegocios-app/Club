@@ -111,6 +111,11 @@ export function payments(env, request = fetch, fallback) {
     if(!row?.txn || row.cancelled_at || row.club!==clubId || row.needs_review)return res.sendStatus(404)
     return res.json({...await store.tickets(row),date:row.visit_date||JSON.parse(row.details).date})
   })
+  async function paused(club){
+    if(!store.holds)return false
+    return (await store.holds(club)).includes(club)
+  }
+  const pauseMessage='Novas reservas temporariamente indisponíveis para este clube.'
   api.post('/calendar',async(req,res)=>{
     const {clubId,start,end,admin,slots,action}=req.body || {}
     const validDay=d=>typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) &&
@@ -129,6 +134,7 @@ export function payments(env, request = fetch, fallback) {
       await store.configure(clubId,slots,action==='base'?null:start,action==='base'?null:end)
       return res.json({ok:true})
     }
+    if(!admin && await paused(clubId))return res.json({paused:true,days:[]})
     if(!store.calendar) return res.json({unlimited:true,days:[]})
     const rows=await store.calendar(clubId,start,end)
     const days=rows.map(row=>{
@@ -203,6 +209,7 @@ export function payments(env, request = fetch, fallback) {
     if (!amount || amount !== body.amount || typeof attempt !== 'string' ||
         !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(attempt)) return res.status(400).json({error:'Confira os dados, os ingressos e os preços da reserva.'})
     if (amount < 100) return res.status(400).json({error:'O pagamento mínimo da InfinitePay é R$ 1,00, inclusive no Pix.'})
+    if(await paused(clubId))return res.status(409).json({error:pauseMessage,capacity:true})
     const handle = await store.receiver(clubId)
     if (!handle)
       return res.status(503).json({error:'Pagamento online ainda não habilitado para este clube.'})
@@ -255,7 +262,7 @@ export function payments(env, request = fetch, fallback) {
   })
   api.use((err,req,res,next) => {
     if(['/admit','/gate','/tickets'].includes(req.path)) return res.status(503).json({error:'Não foi possível consultar os ingressos.'})
-    const message={DAY_BLOCKED:'Data bloqueada pelo clube.',DAY_FULL:'Não há vagas suficientes para esta data.',
+    const message={RESERVATIONS_PAUSED:pauseMessage,DAY_BLOCKED:'Data bloqueada pelo clube.',DAY_FULL:'Não há vagas suficientes para esta data.',
       CAPACITY_IN_USE:'O limite é menor que o número de vagas já ocupadas ou em pagamento.',
       INVALID_RANGE:'Confira as datas escolhidas.',INVALID_CAPACITY:'Limite inválido.'}[err.message]
     if(typeof message==='string') return res.status(409).json({error:message,capacity:true})

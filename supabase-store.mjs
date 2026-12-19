@@ -14,6 +14,7 @@ export function supabaseStore(env, legacy) {
   const encode = row => ({...row,details:JSON.parse(row.details)})
   const decode = row => row && ({...row,details:JSON.stringify(row.details)})
   return {
+    holds:club=>result(db.rpc('billing_holds',{p_club:club})),
     newPlan:data=>result(db.from('monthly_plans').insert(data)),
     archivePlan:id=>result(db.from('monthly_plans').update({archived:true}).eq('id',id)),
     subscription:data=>result(db.rpc('manage_subscription',data)),

@@ -19,6 +19,7 @@ export function billingRoutes(api,store,bearer){
       const actor=token && store.identity && await store.identity(token)
       const admin=actor?.role==='admin'
       if(!actor?.user_id || (!admin && (actor.role!=='club_admin'||!actor.club_id)))return denied()
+      if(action==='holds')return res.json({clubs:await store.holds(admin?null:actor.club_id)})
       if(action==='list')return res.json(await store.billingList(admin?null:actor.club_id))
       if(!admin)return denied()
       if(action==='confirm' && uuid(id) && valid(clubId)){

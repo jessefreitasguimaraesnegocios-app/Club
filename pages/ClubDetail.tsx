@@ -1,4 +1,5 @@
 
+import {useCalendar} from '../calendar';
 import React from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useApp } from '../App';
@@ -9,6 +10,7 @@ const ClubDetail: React.FC = () => {
   const { clubs } = useApp();
   const club = clubs.find(c => c.id === id);
 
+  const calendar=useCalendar(club?.id||'',new Date());
   if (!club) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-20 text-center">
@@ -80,11 +82,12 @@ const ClubDetail: React.FC = () => {
                 </div>
                 <div className="flex items-center text-sm text-slate-600 p-3 bg-slate-50 rounded-lg">
                   <Calendar className="w-4 h-4 mr-3 text-teal-500" />
-                  <span>Reserva Online Instantânea</span>
+                  <span>{calendar.paused?'Reservas indisponíveis':'Reserva Online Instantânea'}</span>
                 </div>
               </div>
 
-              <Link 
+              {calendar.paused ? <p role="status" className="text-center p-4 bg-orange-50 rounded-xl">Novas reservas temporariamente indisponíveis.</p> : <>
+              <Link
                 to={`/club/${club.id}/book`}
                 className="block w-full text-center bg-teal-600 text-white font-bold py-4 rounded-xl hover:bg-teal-700 transition-colors shadow-lg shadow-teal-100"
               >
@@ -92,7 +95,7 @@ const ClubDetail: React.FC = () => {
               </Link>
               <p className="text-center text-slate-400 text-xs mt-4">
                 Cancelamento gratuito até 24h antes
-              </p>
+              </p></>}
             </div>
           </div>
         </div>

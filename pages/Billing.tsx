@@ -12,7 +12,7 @@ const primary='rounded-xl bg-teal-700 text-white font-semibold px-4 py-3 disable
 const describe=(p:Plan)=>p.name+' · '+money(p.cents)+' / mês'
 
 export default function Billing(){
-  const {clubs,currentUser,lastSync}=useApp()
+  const {clubs,currentUser,lastSync,refresh:syncPanel}=useApp()
   const admin=currentUser?.role==='admin'
   const [choice,choose]=useState('')
   const club=admin?choice:currentUser?.managedClubId
@@ -40,6 +40,7 @@ export default function Billing(){
       const result=await adminPost('billing',{action,...body})
       form?.reset()
       say(success)
+      if(action==='confirm')syncPanel()
       refresh(v=>v+1)
     }catch(e){say((e as Error).message)}
     finally{lock(false)}
@@ -96,7 +97,7 @@ export default function Billing(){
         {subscriptions.map(s=>{
           const bills=invoices.filter(i=>i.subscription===s.id)
           const paid=bills.find(i=>i.paid_at)
-          const state=bills.some(late)?'Em atraso':bills.some(i=>!i.paid_at)?'Aguardando pagamento':s.starts>today?'Agendada':'Em dia'
+          const state=invoices.some(i=>i.club===s.club && late(i))?'Reservas suspensas':bills.some(i=>!i.paid_at)?'Aguardando pagamento':s.starts>today?'Agendada':'Em dia'
           return <div key={s.id} className="flex items-center flex-wrap gap-3 justify-between border-b py-4">
             <div className="break-words min-w-0"><b>{name(s.club)} · {state}</b>
               <p>{describe(s.monthly_plans)}</p><small>Início em {brDate(s.starts)}{paid?' · Último ciclo pago até '+brDate(paid.covered_until):''}</small>
@@ -129,7 +130,7 @@ export default function Billing(){
       </section>
       <section className="sheet">
         <h2>Faturas</h2>
-        <p className="explanation">A InfinitePay faz as cobranças recorrentes. O administrador confirma cada recebimento após conferir o extrato.</p>
+        <p className="explanation">Após o dia do vencimento, novas reservas ficam suspensas até a baixa de todas as mensalidades vencidas. O administrador confirma cada recebimento após conferir o extrato da InfinitePay.</p>
         {!invoices.length && <p>Nenhuma fatura emitida.</p>}
         {invoices.map(i=><div key={i.id} className="flex flex-wrap gap-4 justify-between items-center border-b py-4">
           <div className="min-w-0 break-words"><b>{name(i.club)} · {i.name}</b>

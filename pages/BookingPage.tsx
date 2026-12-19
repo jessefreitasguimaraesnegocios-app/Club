@@ -142,6 +142,12 @@ const BookingForm = ({club}:{club:import('../types').Club}) => {
     setFormData({date:''});
   };
 
+  if(calendar.paused)return <section className="max-w-xl mx-auto my-12 p-6 bg-white rounded-2xl text-center">
+    <h1 className="text-xl font-bold">{club.name}</h1>
+    <p role="status" className="my-4">Novas reservas temporariamente indisponíveis. Os ingressos já confirmados continuam válidos.</p>
+    <button className="text-teal-800 font-bold p-3" onClick={calendar.refresh}>Verificar novamente</button>
+    <button className="p-3" onClick={()=>navigate('/')}>Ver outros clubes</button>
+  </section>
   return (
     <div className="min-h-screen bg-slate-100/50 py-12 px-4">
       <div className="max-w-2xl mx-auto">
