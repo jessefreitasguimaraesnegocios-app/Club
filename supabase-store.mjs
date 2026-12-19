@@ -14,6 +14,29 @@ export function supabaseStore(env, legacy) {
   const encode = row => ({...row,details:JSON.parse(row.details)})
   const decode = row => row && ({...row,details:JSON.stringify(row.details)})
   return {
+    newPlan:data=>result(db.from('monthly_plans').insert(data)),
+    archivePlan:id=>result(db.from('monthly_plans').update({archived:true}).eq('id',id)),
+    subscription:data=>result(db.rpc('manage_subscription',data)),
+    confirmMembership:data=>result(db.rpc('confirm_membership',data)),
+    linkPlan:(id,url,actor)=>result(db.from('monthly_plans').update({signup_url:url,linked_by:actor})
+      .eq('id',id).eq('archived',false).is('signup_url',null).select('id').maybeSingle()),
+    async billingList(club){
+      await result(db.rpc('issue_monthly_invoices'))
+      const scope=query=>club===null?query:query.eq('club',club)
+      const subscriptions=await result(scope(db.from('club_subscriptions')
+        .select('id,club,plan,starts,monthly_plans(name,cents,signup_url)').is('stopped_at',null)))
+      const plans=club===null?await result(db.from('monthly_plans')
+        .select('id,name,cents,signup_url').eq('archived',false).order('created_at')):[]
+      const invoices=[]
+      for(let offset=0;;offset+=500){
+        const rows=await result(scope(db.from('monthly_invoices')
+          .select('id,club,subscription,name,cents,due,covered_until,paid_at,received_cents'+(club===null?',txn,confirmed_by,confirmed_at':''))
+          .order('due',{ascending:false}).order('id').range(offset,offset+499)))
+        invoices.push(...rows)
+        if(rows.length<500)break
+      }
+      return {plans,subscriptions,invoices}
+    },
     calendar:(club,start,end)=>result(db.rpc('club_calendar',{p_club:club,p_start:start,p_end:end})),
     configure:(club,slots,start,end)=>result(db.rpc('configure_capacity',{p_club:club,p_slots:slots,p_start:start,p_end:end})),
     cancel:(id,club,user,revision,reason)=>result(db.rpc('cancel_booking',{

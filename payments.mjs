@@ -1,3 +1,4 @@
+import {billingRoutes} from './billing.mjs'
 import express from 'express'
 import { DatabaseSync } from 'node:sqlite'
 import { timingSafeEqual, createHash, randomBytes } from 'node:crypto'
@@ -86,6 +87,7 @@ export function payments(env, request = fetch, fallback) {
   const validRates = values => values && values.adult > 0 && Object.keys(values).length === 5 &&
     Object.keys(prices['1']).every(k => Number.isFinite(values[k]) && values[k]>=0 && values[k]<=1000000 && Math.round(values[k]*100)/100===values[k])
   const bearer = req => req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
+  billingRoutes(api,store,bearer)
   api.post(['/cancel','/admit','/tickets','/gate'],async(req,res)=>{
     res.set('Cache-Control','private, no-store')
     const {clubId,code,order}=req.body || {}

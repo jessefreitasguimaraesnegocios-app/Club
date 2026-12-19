@@ -15,6 +15,7 @@ export default function AdminNav(){
       <NavLink to="/admin/capacity">Lotação</NavLink>
       <NavLink to="/admin/gate">Portaria</NavLink>
       <NavLink to="/admin/reports">Relatórios</NavLink>
+      <NavLink to="/admin/billing">Mensalidades</NavLink>
       <NavLink to="/admin/clubs">Clubes</NavLink>
     </nav>
     <button aria-label="Atualizar dados" disabled={loading} onClick={()=>refresh()} className="flex shrink-0 gap-2 items-center text-sm">
