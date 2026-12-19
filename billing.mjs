@@ -1,3 +1,4 @@
+import {channels,contacts} from './notices.mjs'
 const uuid=value=>typeof value==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 const valid=value=>typeof value==='string' && value.length>0 && value.length<=200
 const urlFor=value=>{
@@ -8,7 +9,7 @@ const urlFor=value=>{
   return url.href
 }
 
-export function billingRoutes(api,store,bearer){
+export function billingRoutes(api,store,bearer,env){
   api.post('/billing',async(req,res)=>{
     res.set('Cache-Control','private, no-store')
     const {action,clubId,plan,start,name,cents,url,id,reference,day}=req.body||{}
@@ -22,6 +23,14 @@ export function billingRoutes(api,store,bearer){
       if(action==='holds')return res.json({clubs:await store.holds(admin?null:actor.club_id)})
       if(action==='list')return res.json(await store.billingList(admin?null:actor.club_id))
       if(!admin)return denied()
+      if(['contacts','saveContacts'].includes(action) && valid(clubId) && /^[a-z0-9-]{1,64}$/.test(clubId)){
+        if(action==='saveContacts'){
+          const fields=contacts(req.body)
+          if(!fields)return bad('Confira e-mail, WhatsApp com DDI e autorização.')
+          await store.saveContacts({...fields,club:clubId,updated_by:actor.user_id,updated_at:new Date().toISOString()})
+        }
+        return res.json({...await store.noticeSettings(clubId),channels:channels(env)})
+      }
       if(action==='confirm' && uuid(id) && valid(clubId)){
         if(!valid(reference)||!Number.isInteger(cents)||!valid(day)||!/^\d{4}-\d\d-\d\d$/.test(day))return bad('Confira os dados do pagamento.')
         const status=await store.confirmMembership({p_actor:actor.user_id,p_id:id,p_club:clubId,

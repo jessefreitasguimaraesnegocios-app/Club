@@ -14,6 +14,18 @@ export function supabaseStore(env, legacy) {
   const encode = row => ({...row,details:JSON.parse(row.details)})
   const decode = row => row && ({...row,details:JSON.stringify(row.details)})
   return {
+    claimNotices:channels=>result(db.rpc('claim_reminders',{p_channels:channels})),
+    noticePayload:id=>result(db.rpc('notice_payload',{p_id:id})),
+    finishNotice:(id,data)=>result(db.from('billing_notices').update(data).eq('id',id).eq('state','processing')),
+    saveContacts:data=>result(db.from('billing_contacts').upsert(data)),
+    async noticeSettings(club){
+      const [contact,history]=await Promise.all([
+        one('billing_contacts','club',club),
+        result(db.from('billing_notices').select('id,due,offset_days,channel,state,created_at')
+          .eq('club',club).order('created_at',{ascending:false}).limit(12))
+      ])
+      return {email:contact?.email||'',whatsapp:contact?.whatsapp||'',history}
+    },
     holds:club=>result(db.rpc('billing_holds',{p_club:club})),
     newPlan:data=>result(db.from('monthly_plans').insert(data)),
     archivePlan:id=>result(db.from('monthly_plans').update({archived:true}).eq('id',id)),

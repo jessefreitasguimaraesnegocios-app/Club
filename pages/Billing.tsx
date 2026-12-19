@@ -1,3 +1,4 @@
+import NoticeSettings from '../components/NoticeSettings'
 import React,{useEffect,useState} from 'react'
 import {useApp} from '../App'
 import {adminPost} from '../auth'
@@ -63,6 +64,8 @@ export default function Billing(){
         <div><span>Planos vinculados</span><strong>{subscriptions.length}</strong></div>
       </div>
       <p className="explanation">Valores acumulados da plataforma. Os ingressos são contabilizados separadamente.</p>
+      {admin && (club?<div key={club}><NoticeSettings club={club} name={name(club)} lastSync={lastSync}/></div>:
+        <p className="sheet mb-5">Selecione um clube para configurar os avisos de cobrança por WhatsApp e e-mail.</p>)}
       {admin && <section className="sheet mb-5">
         <h2>Planos da plataforma</h2>
         <p className="explanation">Crie o plano mensal na conta da plataforma em Planos e Recorrências da InfinitePay. Confira o valor e cole o link de adesão. Para trocar o link, crie um novo plano.</p>
